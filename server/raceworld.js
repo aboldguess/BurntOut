@@ -66,7 +66,7 @@ export class RaceWorld {
     st.ti = p.i;
     const c = {
       id: e.id, name: e.name, human: !!e.human, carId, P, base: { ...P }, st,
-      lap: -1, prog: s - this.L, maxLapIdx: -1, lastS: s,
+      lap: 1, prog: s - this.L, maxLapIdx: -1, lastS: s,
       heat: 1, juiceMax: 1, scraps: 0, wrecks: 0, dmg: 0, out: false, finished: false, finishT: 0,
       wreck: null, ghost: 0, lastHitBy: null, lastHitT: -99, nemesis: null,
       keys: 0, inputQ: [], ackSeq: 0, lapStart: 0, bestLap: 0, lastLap: 0, place: k + 1,

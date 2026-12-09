@@ -7,7 +7,8 @@ import { carParams, CAR_BY_ID, TRAFFIC_TYPES } from '/shared/cars.js';
 import { MODES, F, YARD_BY_ID } from '/shared/modes.js';
 import { buildRaceWorld, buildYardWorld } from './world.js';
 import { buildCar, buildTraffic, dentCar, breakParts } from './models.js';
-import { FX } from './fx.js';
+import { FX, Skids } from './fx.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const STEP_DT = 1 / 60;
 const INTERP = 0.1; // seconds of interpolation delay for other cars
@@ -47,7 +48,10 @@ export class GameSession {
       this.world = buildRaceWorld(scene, msg.track);
       this.track = buildTrack(msg.track);
     }
+    scene.environment = envMap(this.app);
+    scene.environmentIntensity = 0.45;
     this.fx = new FX(scene, (x, z) => this.groundAt(x, z));
+    this.skids = new Skids(scene, 1600);
     this.cars = new Map();
     this.traffic = new Map();
     this.snaps = [];
@@ -79,7 +83,17 @@ export class GameSession {
     this.setupHud();
     this.app.radio.say('intro', this.mode, true);
     this.countdownShown = -1;
+    this.applyQuality();
     this.prewarm();
+  }
+
+  applyQuality() {
+    const q = this.app.post.q;
+    const sun = this.world.lights.sun;
+    sun.castShadow = q.shadows;
+    if (sun.shadow.mapSize.x !== q.shadowMap) { sun.shadow.mapSize.set(q.shadowMap, q.shadowMap); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    this.fx.density = q.particles;
+    if (this.skids) this.skids.setMax(q.skids);
   }
 
   // Build every car and traffic type up front and compile all shaders now,
@@ -416,7 +430,7 @@ export class GameSession {
         }
       }
     }
-    if (!this.snaps.length) { this.app.renderer.render(this.scene, this.camera); return; }
+    if (!this.snaps.length) { this.app.post.render(this.scene, this.camera); return; }
     // render clock follows the newest snapshot, at the server's time scale
     const newest = this.snaps[this.snaps.length - 1];
     const target = newest.tm + (performance.now() / 1000 - newest.recv) * this.slow - INTERP;
@@ -471,7 +485,7 @@ export class GameSession {
     // engine
     const me = states.get(this.you);
     if (me && this.P) this.app.audio.engine(me.v, this.P.maxSpeed, !!(me.f & F.BOOST), !!(this.keys & KEY.UP), !!(me.f & (F.WRECK | F.OUT)));
-    this.app.renderer.render(this.scene, this.camera);
+    this.app.post.render(this.scene, this.camera, { storm: this.storm, boost: me && (me.f & F.BOOST) ? 1 : 0, slow: this.slow < 0.9 ? 1 : 0 });
   }
 
   // Ground height including ramps, for any point.
@@ -511,10 +525,16 @@ export class GameSession {
     }
     c.lastV = v; c.lastH = s.h;
     const k = 120, d = 16;
-    c.pv += ((tp - c.pitch) * k - c.pv * d) * dt;
-    c.rv += ((tr - c.roll) * k - c.rv * d) * dt;
-    c.hv += ((0 - c.heave) * 160 - c.hv * 14) * dt;
-    c.pitch += c.pv * dt; c.roll += c.rv * dt; c.heave += c.hv * dt;
+    // sub-stepped so the springs stay stable even at low frame rates
+    const n = Math.min(20, Math.ceil(dt / 0.008)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      c.pv += ((tp - c.pitch) * k - c.pv * d) * h;
+      c.rv += ((tr - c.roll) * k - c.rv * d) * h;
+      c.hv += ((0 - c.heave) * 160 - c.hv * 14) * h;
+      c.pitch += c.pv * h; c.roll += c.rv * h; c.heave += c.hv * h;
+    }
+    c.pitch = Math.max(-0.6, Math.min(0.6, c.pitch)); c.roll = Math.max(-0.5, Math.min(0.5, c.roll));
+    c.heave = Math.max(-0.4, Math.min(0.4, c.heave));
     // landing thump
     if (c.wasAir && !(s.f & F.AIR)) { c.hv -= 3; c.pv -= 1.5; }
     c.wasAir = !!(s.f & F.AIR);
@@ -558,6 +578,23 @@ export class GameSession {
     }
     // effects
     const speed = Math.abs(s.v || 0);
+    const skidding = !(s.f & (F.WRECK | F.AIR)) && ((s.f & F.DRIFT) || ((s.f & F.BRAKE) && speed > 18) || Math.abs(s.slip || 0) > 4);
+    if (skidding) {
+      const fx = Math.sin(s.h), fz = Math.cos(s.h), rx = -fz, rz = fx;
+      const S = m.userData.S;
+      const back = S ? S.L * 0.34 : 1.6, half = S ? (S.wide || S.W) / 2 - 0.05 : 0.9;
+      const bx = s.x - fx * back, bz = s.z - fz * back;
+      if (c.lastSkid && Math.hypot(bx - c.lastSkid[0], bz - c.lastSkid[1]) < 6) {
+        const d = Math.hypot(bx - c.lastSkid[0], bz - c.lastSkid[1]);
+        if (d > 0.7) {
+          const mh = Math.atan2(bx - c.lastSkid[0], bz - c.lastSkid[1]);
+          const mx = (bx + c.lastSkid[0]) / 2, mz = (bz + c.lastSkid[1]) / 2;
+          const y = this.surfaceY(mx, mz, c.locB);
+          for (const sd of [-1, 1]) this.skids.add(mx + rx * half * sd, y, mz + rz * half * sd, mh, d);
+          c.lastSkid = [bx, bz];
+        }
+      } else c.lastSkid = [bx, bz];
+    } else c.lastSkid = null;
     if (!(s.f & F.WRECK) && !(s.f & F.AIR) && (speed > 25 || (s.f & F.DRIFT)) && Math.random() < (s.f & F.DRIFT ? 0.7 : 0.2)) {
       const back = -2;
       this.fx.dust(s.x + Math.sin(s.h) * back, s.y, s.z + Math.cos(s.h) * back, c.vx, c.vz, s.f & F.DRIFT ? 1.4 : 0.8);
@@ -636,6 +673,7 @@ export class GameSession {
       this.wreckCamA = Math.atan2(want.z - pos.z, want.x - pos.x);
     }
     const k = this.camMode === 1 && !wreck ? 1 : 1 - Math.exp(-dt * (wreck ? 2 : 9));
+    if (!this.camInit) { this.camInit = true; this.camPos.copy(want); this.camLook.copy(look); }
     this.camPos.lerp(want, k);
     this.camLook.lerp(look, this.camMode === 1 && !wreck ? 1 : 1 - Math.exp(-dt * 12));
     // keep the camera above the road
@@ -661,7 +699,7 @@ export class GameSession {
 
   updateEnv(dt) {
     const fog = this.scene.fog;
-    const base = this.mode === 'salvage' ? 0.0022 : 0.0016;
+    const base = this.mode === 'salvage' ? 0.002 : 0.0014;
     fog.density += ((base + this.storm * 0.016) - fog.density) * Math.min(1, dt);
     this.world.sky.material.uniforms.storm.value = this.storm;
     this.world.sky.position.copy(this.camera.position);
@@ -670,7 +708,6 @@ export class GameSession {
       this.fx.storm(this.storm, this.camera, { x: Math.cos(t * 0.15), z: Math.sin(t * 0.15) });
       if (this.storm > 0.3 && !this.stormSaid) { this.stormSaid = true; this.app.radio.say('storm', null, true); }
     } else this.stormSaid = false;
-    document.body.classList.toggle('slowmo', this.slow < 0.9);
   }
 
   updateHud(states, snap) {
@@ -712,13 +749,13 @@ export class GameSession {
       left = `<div class="big">${Math.max(0, Math.ceil(snap.tl))}<small>s</small></div><div>${'&#9679;'.repeat(Math.max(0, hp))}${'&#9675;'.repeat(Math.max(0, 3 - hp))} lives</div>`;
       right = `<div class="big">${me.scraps}</div><div>SCRAPS</div>`;
     } else if (this.mode === 'dustlap') {
-      left = `<div class="big">${fmtTime((ex.lapT || 0) * 1000)}</div><div>LAP ${Math.min(me.lap, this.laps)}/${this.laps}</div>`;
+      left = `<div class="big">${fmtTime(Math.max(0, ex.lapT || 0) * 1000)}</div><div>LAP ${Math.min(me.lap, this.laps)}/${this.laps}</div>`;
       right = `<div>BEST ${fmtTime((ex.best || 0) * 1000)}</div><div>LAST ${fmtTime((ex.last || 0) * 1000)}</div>`;
     } else {
       const alive = [...states.values()].filter(s => !(s.f & F.OUT)).length;
       const lapTxt = this.mode === 'lastrig' ? `LAP ${me.lap} &middot; ${alive} LEFT` : `LAP ${Math.min(me.lap, this.laps)}/${this.laps}`;
       left = `<div class="big">${me.place}<small>/${this.mode === 'lastrig' ? alive : total}</small></div><div>${lapTxt}</div>`;
-      right = `<div class="big">${me.scraps}</div><div>SCRAPS</div><div class="small">${fmtTime((ex.lapT || 0) * 1000)}</div>`;
+      right = `<div class="big">${me.scraps}</div><div>SCRAPS</div><div class="small">${fmtTime(Math.max(0, ex.lapT || 0) * 1000)}</div>`;
     }
     if (left !== this.lastLeft) { h.left.innerHTML = left; this.lastLeft = left; }
     if (right !== this.lastRight) { h.right.innerHTML = right; this.lastRight = right; }
@@ -727,7 +764,7 @@ export class GameSession {
   mouseLook(dx, dy) {
     const L = this.look;
     L.yaw = Math.max(-Math.PI, Math.min(Math.PI, L.yaw - dx * 0.005));
-    L.pitch = Math.max(-0.25, Math.min(0.9, L.pitch + dy * 0.004));
+    L.pitch = Math.max(-0.12, Math.min(0.9, L.pitch + dy * 0.004));
     L.idle = 0;
   }
 
@@ -742,9 +779,18 @@ export class GameSession {
       if (o.geometry) o.geometry.dispose();
       if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); } }
     });
-    document.body.classList.remove('slowmo');
     this.app.hud.root.hidden = true;
   }
+}
+
+// A soft studio-style reflection map so paint and metal pick up highlights.
+function envMap(app) {
+  if (!app.env) {
+    const pm = new THREE.PMREMGenerator(app.renderer);
+    app.env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    pm.dispose();
+  }
+  return app.env;
 }
 
 function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }

@@ -3,6 +3,50 @@
 // body and knock the right panels off.
 import * as THREE from 'three';
 import { CAR_BY_ID, TRAFFIC_TYPES } from '/shared/cars.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+// Weathered paint: base colour, sun-bleached top, rust blooms, scratches and
+// a hand-painted stripe and number. One texture per car type, cached.
+const paintCache = new Map();
+function paintTexture(color, trim, seed) {
+  const key = color + ':' + trim;
+  if (paintCache.has(key)) return paintCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const col = new THREE.Color(color), tr = new THREE.Color(trim);
+  g.fillStyle = '#' + col.getHexString(); g.fillRect(0, 0, 256, 256);
+  let r = seed * 9301 + 49297;
+  const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+  // bleached and dusty patches
+  for (let i = 0; i < 40; i++) {
+    const x = rnd() * 256, y = rnd() * 256, rad = 10 + rnd() * 40;
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, `rgba(230,200,160,${0.12 + rnd() * 0.15})`); grd.addColorStop(1, 'rgba(230,200,160,0)');
+    g.fillStyle = grd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  // stripe in the trim colour
+  g.fillStyle = '#' + tr.getHexString();
+  g.globalAlpha = 0.85; g.fillRect(108, 0, 14, 256); g.fillRect(134, 0, 14, 256); g.globalAlpha = 1;
+  // rust blooms
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * 256, y = rnd() * 256, rad = 3 + rnd() * 14;
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, 'rgba(110,50,20,0.95)'); grd.addColorStop(0.6, 'rgba(140,70,30,0.6)'); grd.addColorStop(1, 'rgba(140,70,30,0)');
+    g.fillStyle = grd; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
+  // scratches
+  g.strokeStyle = 'rgba(220,210,190,0.35)'; g.lineWidth = 1;
+  for (let i = 0; i < 60; i++) { const x = rnd() * 256, y = rnd() * 256; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 50, y + (rnd() - 0.5) * 12); g.stroke(); }
+  // rivets along the edges
+  g.fillStyle = 'rgba(40,30,20,0.6)';
+  for (let x = 6; x < 256; x += 16) { g.fillRect(x, 4, 3, 3); g.fillRect(x, 249, 3, 3); }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  paintCache.set(key, t);
+  return t;
+}
 
 const matCache = new Map();
 function mat(color, opts = {}) {
@@ -66,7 +110,8 @@ const SHAPES = {
 export function buildCar(carId, opts = {}) {
   const def = CAR_BY_ID[carId] || CAR_BY_ID.bonesaw;
   const S = SHAPES[def.shape] || SHAPES.muscle;
-  const paint = mat(opts.paint ?? def.paint, { roughness: 0.6, metalness: 0.35 });
+  const paintTex = paintTexture(opts.paint ?? def.paint, def.trim, def.id.length * 7 + def.speed * 13 + def.weight);
+  const paint = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.4, map: paintTex });
   const trim = mat(def.trim, { roughness: 0.6, metalness: 0.5 });
   const root = new THREE.Group();
   const body = new THREE.Group(); // tilts/rolls on wrecks
@@ -75,7 +120,7 @@ export function buildCar(carId, opts = {}) {
   // chassis: subdivided so it can be dented
   const chassisW = S.W;
   const chassis = box(chassisW, S.H, S.L, paint, 0, y0, 0, 4);
-  chassis.geometry = new THREE.BoxGeometry(chassisW, S.H, S.L, 4, 2, 8);
+  chassis.geometry = new RoundedBoxGeometry(chassisW, S.H, S.L, 3, Math.min(0.14, S.H * 0.3));
   chassis.material = paint.clone();
   tag(chassis, 'chassis', 'core', 99);
   chassis.userData.base = chassis.geometry.attributes.position.array.slice();
@@ -85,6 +130,9 @@ export function buildCar(carId, opts = {}) {
   if (!S.open) {
     const [cl, ch, cz] = S.cab;
     const cabin = box(S.W * 0.86, ch, cl, paint, 0, top + ch / 2, cz);
+    // a raked greenhouse: narrower roof, rounded corners
+    cabin.geometry = new RoundedBoxGeometry(S.W * 0.86, ch, cl, 2, Math.min(0.12, ch * 0.25));
+    { const a = cabin.geometry.attributes.position; for (let i = 0; i < a.count; i++) if (a.getY(i) > 0) { a.setX(i, a.getX(i) * 0.84); a.setZ(i, a.getZ(i) * 0.86 - 0.05); } cabin.geometry.computeVertexNormals(); }
     tag(cabin, 'roof', 'top', 0.7);
     body.add(cabin);
     const ws = box(S.W * 0.8, ch * 0.7, 0.06, GLASS(), 0, top + ch * 0.45, cz + cl / 2 + 0.02);
@@ -110,8 +158,8 @@ export function buildCar(carId, opts = {}) {
     body.add(tag(box(0.07, S.H * 0.8, S.L * 0.3, paint, sx * (S.W / 2 + 0.035), y0, -0.1), 'door', sx > 0 ? 'left' : 'right', 0.5));
   }
   // lights
-  body.add(tag(box(0.35, 0.14, 0.05, mat(0xfff3c4, { emissive: 0xffe9a0, emissiveIntensity: 0.6 }), S.W * 0.32, y0 + 0.1, S.L / 2 + 0.01), 'light', 'front', 0.1));
-  body.add(tag(box(0.35, 0.14, 0.05, mat(0xfff3c4, { emissive: 0xffe9a0, emissiveIntensity: 0.6 }), -S.W * 0.32, y0 + 0.1, S.L / 2 + 0.01), 'light', 'front', 0.1));
+  body.add(tag(box(0.35, 0.14, 0.05, mat(0xfff3c4, { emissive: 0xffe9a0, emissiveIntensity: 1.6 }), S.W * 0.32, y0 + 0.1, S.L / 2 + 0.01), 'light', 'front', 0.1));
+  body.add(tag(box(0.35, 0.14, 0.05, mat(0xfff3c4, { emissive: 0xffe9a0, emissiveIntensity: 1.6 }), -S.W * 0.32, y0 + 0.1, S.L / 2 + 0.01), 'light', 'front', 0.1));
   body.add(tag(box(0.4, 0.12, 0.05, mat(0x8a1010, { emissive: 0x550000 }), S.W * 0.33, y0 + 0.12, -S.L / 2 - 0.01), 'light', 'back', 0.1));
   body.add(tag(box(0.4, 0.12, 0.05, mat(0x8a1010, { emissive: 0x550000 }), -S.W * 0.33, y0 + 0.12, -S.L / 2 - 0.01), 'light', 'back', 0.1));
   // wheels
@@ -210,8 +258,8 @@ export function buildCar(carId, opts = {}) {
   if (!exhausts.length) exhausts.push([0, S.ride + 0.2, -S.L / 2 - 0.1]);
   // boost flames: acid-green cones out of the exhausts
   const flames = [];
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xb8ff3a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffd0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flameMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 2.6, 0.35), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 3, 2.2), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   for (const [x, y, z] of exhausts) {
     const up = y > top + 0.8; // stacks fire upward
     const f = new THREE.Group();

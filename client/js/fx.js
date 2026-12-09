@@ -80,6 +80,7 @@ export class FX {
     this.soft = new Pool(scene, 3000, false);
     this.glow = new Pool(scene, 2000, true);
     this.debris = [];
+    this.density = 1;
     this.flashes = [];
     // Pre-made lights and shockwave rings. Adding a light mid-game makes three.js
     // recompile every material, which is what caused the hitch on the first
@@ -105,11 +106,13 @@ export class FX {
   }
 
   dust(x, y, z, vx, vz, amt = 1) {
+    if (Math.random() > this.density) return;
     this.soft.add(x + (Math.random() - 0.5), y + 0.3, z + (Math.random() - 0.5), vx * 0.2 + (Math.random() - 0.5) * 3, 1 + Math.random() * 2, vz * 0.2 + (Math.random() - 0.5) * 3,
       0.9 + Math.random() * 0.6, 0.8 * amt, 2.6 * amt, 0.78, 0.6, 0.42, 0.22, 1.2, -0.3);
   }
 
   sparks(x, y, z, n = 12, vx = 0, vz = 0) {
+    n = Math.ceil(n * this.density);
     for (let i = 0; i < n; i++) {
       this.glow.add(x, y + 0.5, z, vx * 0.5 + (Math.random() - 0.5) * 14, Math.random() * 8, vz * 0.5 + (Math.random() - 0.5) * 14, 0.3 + Math.random() * 0.4, 0.35, -0.2, 1, 0.75, 0.3, 1, 0.5, 18);
     }
@@ -120,6 +123,7 @@ export class FX {
   }
 
   smoke(x, y, z, dark = 0.25) {
+    if (Math.random() > this.density) return;
     this.soft.add(x, y + 0.6, z, (Math.random() - 0.5) * 1.5, 2 + Math.random() * 2, (Math.random() - 0.5) * 1.5, 2 + Math.random(), 1.2, 7, dark, dark * 0.9, dark * 0.8, 0.55, 0.6, -0.5);
   }
 
@@ -127,7 +131,7 @@ export class FX {
     const k = Math.min(3, r / 10);
     for (let i = 0; i < 90 * k; i++) {
       const a = Math.random() * Math.PI * 2, e = Math.random() * 1.2, s = 6 + Math.random() * 16 * k;
-      this.glow.add(x, y + 1, z, Math.cos(a) * Math.cos(e) * s, Math.sin(e) * s + 3, Math.sin(a) * Math.cos(e) * s, 0.5 + Math.random() * 0.6, 3 * k, 6 * k, 1, 0.55 + Math.random() * 0.3, 0.15, 0.9, 2.2, -1);
+      this.glow.add(x, y + 1, z, Math.cos(a) * Math.cos(e) * s, Math.sin(e) * s + 3, Math.sin(a) * Math.cos(e) * s, 0.4 + Math.random() * 0.5, 2.2 * k, 4 * k, 1, 0.55 + Math.random() * 0.3, 0.15, 0.9, 2.2, -1);
     }
     for (let i = 0; i < 50 * k; i++) {
       const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 7 * k;
@@ -192,5 +196,39 @@ export class FX {
       this.soft.add(x, cam.position.y - 2 + Math.random() * 6, z, wind.x * 6 + (Math.random() - 0.5) * 4, (Math.random() - 0.5), wind.z * 6 + (Math.random() - 0.5) * 4,
         1.5, 2.5, 4, 0.8, 0.62, 0.42, 0.35 * level, 0.1, 0);
     }
+  }
+}
+
+// Tyre marks laid on the road: a ring buffer of flat dark quads.
+export class Skids {
+  constructor(scene, max = 1600) {
+    this.cap = 1600;
+    const g = new THREE.PlaneGeometry(0.42, 1.0);
+    g.rotateX(-Math.PI / 2);
+    const m = new THREE.MeshBasicMaterial({ color: 0x140c08, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+    this.mesh = new THREE.InstancedMesh(g, m, this.cap);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.mesh);
+    this.max = max;
+    this.next = 0;
+    this.m4 = new THREE.Matrix4();
+    this.q = new THREE.Quaternion();
+    this.e = new THREE.Euler();
+    this.v = new THREE.Vector3();
+    this.one = new THREE.Vector3(1, 1, 1);
+  }
+  setMax(n) { this.max = Math.min(this.cap, n); if (this.next >= this.max) this.next = 0; this.mesh.count = Math.min(this.mesh.count, this.max); }
+  add(x, y, z, h, len = 1) {
+    this.e.set(0, h, 0);
+    this.q.setFromEuler(this.e);
+    this.v.set(x, y + 0.03, z);
+    this.one.set(1, 1, len);
+    this.m4.compose(this.v, this.q, this.one);
+    this.mesh.setMatrixAt(this.next, this.m4);
+    this.next = (this.next + 1) % this.max;
+    this.mesh.count = Math.max(this.mesh.count, Math.min(this.max, this.next || this.max));
+    this.mesh.instanceMatrix.needsUpdate = true;
   }
 }

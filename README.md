@@ -46,6 +46,7 @@ If the port is in use the server moves up to the next free one and tells you whi
 | Mouse | Look around: click the game to grab the mouse (Esc lets go), or drag |
 | C | Chase or bonnet camera |
 | M | Radio music on/off |
+| G | Graphics quality: Low, Medium or High (Low suits phones and older machines) |
 | V | Let the radio host read her lines aloud (browser speech) |
 | H | Controls · Esc: pause menu |
 

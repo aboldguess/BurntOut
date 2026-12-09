@@ -21,15 +21,33 @@ function skyDome() {
     uniforms: { storm: { value: 0 } },
     vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `uniform float storm; varying vec3 vp;
+      float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+      float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++){ v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
       void main(){
-        float h = clamp(vp.y, -0.1, 1.0);
-        vec3 horizon = vec3(0.98, 0.66, 0.38);
-        vec3 zenith = vec3(0.28, 0.45, 0.58);
-        vec3 c = mix(horizon, zenith, pow(max(h,0.0), 0.55));
-        // the sun, low in the west
-        vec3 sd = normalize(vec3(-0.6, 0.28, -0.75));
-        float s = max(dot(vp, sd), 0.0);
-        c += vec3(1.0, 0.75, 0.45) * pow(s, 40.0) * 1.5 + vec3(1.0,0.6,0.3) * pow(s, 6.0) * 0.25;
+        vec3 d = normalize(vp);
+        float h = clamp(d.y, -0.2, 1.0);
+        vec3 horizon = vec3(1.0, 0.70, 0.42);
+        vec3 mid = vec3(0.86, 0.62, 0.48);
+        vec3 zenith = vec3(0.25, 0.40, 0.56);
+        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.12, h));
+        c = mix(c, zenith, smoothstep(0.08, 0.7, h));
+        // the sun, low in the west, bright enough to bloom
+        vec3 sd = normalize(vec3(-0.6, 0.22, -0.75));
+        float s = max(dot(d, sd), 0.0);
+        c += vec3(1.0, 0.72, 0.42) * pow(s, 8.0) * 0.45 + vec3(1.0, 0.62, 0.3) * pow(s, 2.5) * 0.12;
+        c += vec3(3.0, 2.3, 1.4) * smoothstep(0.9993, 0.9997, s);
+        // high, wind-combed cirrus
+        if (d.y > 0.0) {
+          vec2 uv = d.xz / (d.y + 0.15) * 1.4;
+          float cl = fbm(uv * vec2(1.0, 3.5) + vec2(3.0, 0.0));
+          cl = smoothstep(0.55, 0.85, cl) * smoothstep(0.0, 0.25, d.y);
+          vec3 cc = mix(vec3(1.0, 0.85, 0.7), vec3(1.0, 0.6, 0.35), pow(s, 4.0));
+          c = mix(c, cc, cl * 0.55);
+        }
+        // dust haze hugging the horizon
+        c = mix(c, vec3(0.93, 0.68, 0.48), exp(-max(h, 0.0) * 18.0) * 0.55);
         c = mix(c, vec3(0.78, 0.6, 0.42), storm * 0.85);
         gl_FragColor = vec4(c, 1.0);
       }`,
@@ -118,9 +136,9 @@ function sign(w, h, material) {
 }
 
 function lights(scene) {
-  const hemi = new THREE.HemisphereLight(0xffe2c0, 0x7a5a3a, 1.1);
+  const hemi = new THREE.HemisphereLight(0xffe0c0, 0x8a5a38, 0.9);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffd6a0, 2.4);
+  const sun = new THREE.DirectionalLight(0xffcf98, 3.0);
   sun.position.set(-300, 220, -380);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -168,7 +186,7 @@ export function buildRaceWorld(scene, trackId) {
   const track = buildTrack(trackId);
   const rand = rng(track.def.seed * 13 + 1);
   scene.background = new THREE.Color(0xd9a070);
-  scene.fog = new THREE.FogExp2(0xd8a777, 0.0016);
+  scene.fog = new THREE.FogExp2(0xe8b48a, 0.0014);
   const sky = skyDome();
   scene.add(sky);
   const L = lights(scene);
@@ -430,7 +448,7 @@ function rampTexture() {
 // ------------------------------------------------------------- Salvage yard
 export function buildYardWorld(scene, yard) {
   scene.background = new THREE.Color(0xd9a070);
-  scene.fog = new THREE.FogExp2(0xd8a777, 0.0022);
+  scene.fog = new THREE.FogExp2(0xe8b48a, 0.002);
   const sky = skyDome();
   scene.add(sky);
   const L = lights(scene);

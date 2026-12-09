@@ -5,6 +5,7 @@ import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { Radio } from './radio.js';
 import { makeRenderer } from './world.js';
+import { Post, QUALITY, defaultQuality } from './post.js';
 import { buildCar } from './models.js';
 import { GameSession, escapeHtml, fmtTime, money } from './game.js';
 import { CARS, CAR_BY_ID, CLASSES } from '/shared/cars.js';
@@ -24,7 +25,9 @@ const app = {
     left: $('#hud-left'), right: $('#hud-right'), banner: $('#banner'), pops: $('#pops'), feed: $('#feed'), map: $('#minimap'), title: $('#hud-title'), spectate: $('#spectating'),
   },
 };
-app.renderer.setSize(innerWidth, innerHeight);
+app.post = new Post(app.renderer);
+app.quality = defaultQuality();
+app.post.apply(app.quality);
 document.title = GAME_NAME;
 
 const state = {
@@ -235,6 +238,20 @@ function toast(msg) {
   toastT = setTimeout(() => t.classList.remove('on'), 3500);
 }
 
+// ------------------------------------------------------------ quality
+function setQuality(k) {
+  app.quality = k;
+  localStorage.setItem('dust.quality', k);
+  app.post.apply(k);
+  const relight = (scene) => scene && scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+  relight(show.scene);
+  if (state.session) { state.session.applyQuality(); relight(state.session.scene); }
+  $('#quality').value = k;
+  toast(`Graphics: ${QUALITY[k].name}`);
+}
+fillSelect($('#quality'), Object.entries(QUALITY).map(([k, q]) => [k, q.name]), app.quality);
+$('#quality').onchange = () => setQuality($('#quality').value);
+
 // --------------------------------------------------------------- keys
 app.input.onKey = (code) => {
   app.audio.unlock();
@@ -242,6 +259,7 @@ app.input.onKey = (code) => {
   if (code === 'KeyV') toast(app.radio.toggleVoice() ? 'Static Sally will read her lines aloud' : 'Sally\'s voice off (captions only)');
   if (code === 'KeyC' && state.session) state.session.camMode = (state.session.camMode + 1) % 2;
   if (code === 'Escape' && state.session) $('#pause').hidden = !$('#pause').hidden;
+  if (code === 'KeyG') setQuality(Object.keys(QUALITY)[(Object.keys(QUALITY).indexOf(app.quality) + 1) % 3]);
   if (code === 'KeyH') $('#help').hidden = !$('#help').hidden;
 };
 $('#btn-quit').onclick = () => { $('#pause').hidden = true; app.net.send({ t: 'leave' }); endSession(); state.lobby = null; history.replaceState(null, '', '/'); screen('title'); };
@@ -257,7 +275,7 @@ document.addEventListener('pointerdown', () => app.audio.unlock(), { once: true 
 
 // --------------------------------------------------------------- loop
 addEventListener('resize', () => {
-  app.renderer.setSize(innerWidth, innerHeight);
+  app.post.resize();
   show.cam.aspect = innerWidth / innerHeight; show.cam.updateProjectionMatrix();
   if (state.session) state.session.resize();
 });
@@ -271,7 +289,7 @@ function frame(now) {
     show.cam.position.set(Math.cos(show.a) * 9, 3.2, Math.sin(show.a) * 9);
     show.cam.lookAt(0, 0.8, 0);
     if (show.car) show.car.rotation.y = 0;
-    app.renderer.render(show.scene, show.cam);
+    app.post.render(show.scene, show.cam);
   }
   requestAnimationFrame(frame);
 }

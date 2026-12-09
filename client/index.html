@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/css/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%F0%9F%94%A5</text></svg>">
 <script type="importmap">
-{ "imports": { "three": "/vendor/three/three.module.js" } }
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
 </script>
 </head>
 <body>
@@ -60,7 +60,8 @@
         <h3>Join a lobby</h3>
         <div class="row"><input id="join-code" maxlength="4" placeholder="CODE" autocomplete="off"><button id="btn-join">Join</button></div>
         <p id="join-hint" class="muted small"></p>
-        <p class="muted small">Press <b>H</b> any time for controls.</p>
+        <label>Graphics <select id="quality"></select></label>
+        <p class="muted small">Press <b>H</b> any time for controls, <b>G</b> to change graphics quality.</p>
       </div>
     </div>
   </div>
@@ -144,6 +145,7 @@
       <tr><td>Mouse</td><td>Look around (click the game to grab the mouse, Esc to let go, or just drag)</td></tr>
       <tr><td>C</td><td>Chase / bonnet camera</td></tr>
       <tr><td>M</td><td>KRAK 66.6 radio music on/off</td></tr>
+      <tr><td>G</td><td>Graphics quality: low / medium / high</td></tr>
       <tr><td>V</td><td>Static Sally reads her lines aloud on/off</td></tr>
       <tr><td>Esc</td><td>Pause menu</td></tr>
     </table>

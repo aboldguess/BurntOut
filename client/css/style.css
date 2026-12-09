@@ -82,7 +82,6 @@ h3 { color: var(--sand); font-size: 1.05rem; }
 .pop.juice { color: var(--acid); } .pop.cash { color: #ffd04a; } .pop.lap { color: #4ad0ff; }
 @keyframes rise { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-70px); opacity: 0; } }
 @keyframes blink { from { opacity: 1; } to { opacity: 0.45; } }
-body.slowmo #view { filter: saturate(0.6) contrast(1.15) sepia(0.25); }
 .radio { position: fixed; left: 18px; bottom: 18px; max-width: min(440px, 33vw); background: rgba(0,0,0,0.65); border-left: 4px solid var(--ember); padding: 8px 12px; font-size: 0.95rem; opacity: 0; transform: translateY(10px); transition: all 0.3s; pointer-events: none; }
 .radio.on { opacity: 1; transform: none; }
 .radio b { color: var(--ember); margin-right: 6px; } .radio .dj { color: var(--sand); }
