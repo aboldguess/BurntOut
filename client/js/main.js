@@ -1,0 +1,275 @@
+// Menus, lobby, garage showroom and the main loop.
+import * as THREE from 'three';
+import { Net } from './net.js';
+import { Input } from './input.js';
+import { Audio } from './audio.js';
+import { Radio } from './radio.js';
+import { makeRenderer } from './world.js';
+import { buildCar } from './models.js';
+import { GameSession, escapeHtml, fmtTime, money } from './game.js';
+import { CARS, CAR_BY_ID, CLASSES } from '/shared/cars.js';
+import { MODES, SALVAGE_YARDS, GAME_NAME } from '/shared/modes.js';
+import { TRACKS } from '/shared/track.js';
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#view');
+const app = {
+  renderer: makeRenderer(canvas),
+  net: new Net(),
+  input: new Input(),
+  audio: new Audio(),
+  radio: new Radio($('#radio')),
+  hud: {
+    root: $('#hud'), speed: $('#speed'), juiceWrap: $('#juice'), juiceFill: $('#juice .fill'), heat: $('#heat'), tags: $('#tags'),
+    left: $('#hud-left'), right: $('#hud-right'), banner: $('#banner'), pops: $('#pops'), feed: $('#feed'), map: $('#minimap'), title: $('#hud-title'), spectate: $('#spectating'),
+  },
+};
+app.renderer.setSize(innerWidth, innerHeight);
+document.title = GAME_NAME;
+
+const state = {
+  id: null,
+  name: localStorage.getItem('dr.name') || '',
+  car: localStorage.getItem('dr.car') || 'bonesaw',
+  lobby: null,
+  session: null,
+  pendingJoin: new URLSearchParams(location.search).get('lobby') || (location.pathname.match(/^\/lobby\/([A-Za-z]{4})/) || [])[1] || null,
+};
+if (!CAR_BY_ID[state.car]) state.car = 'bonesaw';
+
+// ------------------------------------------------------------ showroom
+const show = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 500), car: null, a: 0 };
+{
+  const s = show.scene;
+  s.background = new THREE.Color(0x2a1a12);
+  s.fog = new THREE.Fog(0x2a1a12, 18, 60);
+  s.add(new THREE.HemisphereLight(0xffd0a0, 0x402010, 1.2));
+  const key = new THREE.DirectionalLight(0xffb070, 3); key.position.set(-6, 8, 4); key.castShadow = true; s.add(key);
+  const rim = new THREE.DirectionalLight(0x80c0ff, 1.2); rim.position.set(6, 3, -6); s.add(rim);
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(7, 7.5, 0.4, 40), new THREE.MeshStandardMaterial({ color: 0x5a3a24, roughness: 0.9 }));
+  floor.position.y = -0.2; floor.receiveShadow = true; s.add(floor);
+  for (let k = 0; k < 14; k++) {
+    const a = k / 14 * Math.PI * 2;
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1.4, 10), new THREE.MeshStandardMaterial({ color: k % 3 ? 0x6a2a1a : 0x8a7a2a, roughness: 0.8, metalness: 0.4 }));
+    drum.position.set(Math.cos(a) * 9, 0.5, Math.sin(a) * 9); s.add(drum);
+  }
+}
+function showCar(id) {
+  if (show.car) show.scene.remove(show.car);
+  show.car = buildCar(id);
+  show.scene.add(show.car);
+}
+showCar(state.car);
+
+// ------------------------------------------------------------- screens
+function screen(name) {
+  for (const el of document.querySelectorAll('.screen')) el.hidden = el.id !== name;
+}
+
+function carCards(container, allowRigs) {
+  container.innerHTML = '';
+  for (const c of CARS) {
+    if (c.cls === 'rig' && !allowRigs) continue;
+    const el = document.createElement('button');
+    el.className = 'car' + (c.id === state.car ? ' sel' : '') + ' cls-' + c.cls;
+    el.innerHTML = `<div class="nm">${c.name}</div><div class="cl">${CLASSES[c.cls].name}</div>
+      <div class="bar"><span>SPD</span><i style="width:${c.speed * 10}%"></i></div>
+      <div class="bar"><span>WGT</span><i style="width:${c.weight * 10}%"></i></div>`;
+    el.title = c.blurb;
+    el.onclick = () => {
+      state.car = c.id;
+      localStorage.setItem('dr.car', c.id);
+      showCar(c.id);
+      for (const b of container.querySelectorAll('.car')) b.classList.toggle('sel', b === el);
+      $('#car-blurb').textContent = `${c.name}: ${c.blurb}`;
+      $('#lobby-car-blurb').textContent = `${c.name}: ${c.blurb}`;
+      app.net.send({ t: 'car', car: c.id });
+    };
+    container.appendChild(el);
+  }
+}
+
+function fillSelect(sel, items, value) {
+  sel.innerHTML = items.map(([v, t]) => `<option value="${v}">${escapeHtml(t)}</option>`).join('');
+  sel.value = value;
+}
+
+// title
+$('#name').value = state.name;
+$('#game-title').textContent = GAME_NAME.toUpperCase();
+carCards($('#cars'), false);
+$('#car-blurb').textContent = `${CAR_BY_ID[state.car].name}: ${CAR_BY_ID[state.car].blurb}`;
+fillSelect($('#new-mode'), Object.entries(MODES).map(([k, m]) => [k, m.name]), 'run');
+$('#new-mode').onchange = () => { $('#mode-blurb').textContent = MODES[$('#new-mode').value].blurb; };
+$('#mode-blurb').textContent = MODES.run.blurb;
+
+function hello() {
+  const name = $('#name').value.trim() || 'Drifter';
+  state.name = name;
+  localStorage.setItem('dr.name', name);
+  app.audio.unlock();
+  app.net.send({ t: 'hello', name, car: state.car });
+}
+$('#btn-create').onclick = () => { hello(); app.net.send({ t: 'create', settings: { mode: $('#new-mode').value } }); };
+$('#btn-solo').onclick = () => { hello(); app.net.send({ t: 'create', settings: { mode: $('#new-mode').value } }); state.autoStart = true; };
+$('#btn-join').onclick = () => { const code = $('#join-code').value.trim().toUpperCase(); if (code) { hello(); app.net.send({ t: 'join', code }); } };
+$('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-join').click(); });
+
+// lobby
+$('#btn-leave').onclick = () => { app.net.send({ t: 'leave' }); state.lobby = null; history.replaceState(null, '', '/'); screen('title'); };
+$('#btn-copy').onclick = async () => {
+  const link = $('#share-link').value;
+  try { await navigator.clipboard.writeText(link); $('#btn-copy').textContent = 'Copied'; } catch { $('#share-link').select(); }
+  setTimeout(() => { $('#btn-copy').textContent = 'Copy link'; }, 1500);
+};
+$('#btn-start').onclick = () => { app.audio.unlock(); app.net.send({ t: 'start' }); };
+for (const id of ['#set-mode', '#set-track', '#set-yard', '#set-laps', '#set-ai']) {
+  $(id).onchange = () => {
+    app.net.send({ t: 'settings', settings: { mode: $('#set-mode').value, track: $('#set-track').value, yard: $('#set-yard').value, laps: Number($('#set-laps').value), ai: Number($('#set-ai').value) } });
+  };
+}
+fillSelect($('#set-mode'), Object.entries(MODES).map(([k, m]) => [k, m.name]), 'run');
+fillSelect($('#set-track'), TRACKS.map(t => [t.id, t.name]), 'boneflats');
+fillSelect($('#set-yard'), SALVAGE_YARDS.map(y => [y.id, y.name]), 'cattlegrid');
+fillSelect($('#set-laps'), [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [n, n + (n === 1 ? ' lap' : ' laps')]), 3);
+fillSelect($('#set-ai'), [0, 1, 2, 3, 4, 5, 6, 7].map(n => [n, n ? `${n} bots` : 'No bots']), 7);
+
+function renderLobby(m) {
+  state.lobby = m;
+  const isHost = m.host === state.id;
+  $('#lobby-code').textContent = m.code;
+  const link = `${location.origin}/?lobby=${m.code}`;
+  $('#share-link').value = link;
+  if (!location.search.includes(m.code)) history.replaceState(null, '', `/?lobby=${m.code}`);
+  $('#players').innerHTML = m.players.map(p => `<li class="${p.id === state.id ? 'me' : ''}">${p.id === m.host ? '<span class="crown">HOST</span>' : ''}<b>${escapeHtml(p.name)}</b> <span class="pc">${escapeHtml(CAR_BY_ID[p.car]?.name || '')}</span></li>`).join('');
+  const s = m.settings;
+  for (const [id, v] of [['#set-mode', s.mode], ['#set-track', s.track], ['#set-yard', s.yard], ['#set-laps', s.laps], ['#set-ai', s.ai]]) { $(id).value = v; $(id).disabled = !isHost; }
+  const salvage = s.mode === 'salvage';
+  $('#row-track').hidden = salvage;
+  $('#row-yard').hidden = !salvage;
+  $('#row-laps').hidden = !(s.mode === 'run' || s.mode === 'dustlap' || s.mode === 'showdown');
+  $('#row-ai').hidden = !MODES[s.mode].ai || s.mode === 'showdown';
+  $('#lobby-mode-blurb').textContent = MODES[s.mode].blurb;
+  $('#lobby-track-blurb').textContent = salvage ? SALVAGE_YARDS.find(y => y.id === s.yard).blurb : TRACKS.find(t => t.id === s.track).blurb;
+  $('#btn-start').hidden = !isHost;
+  $('#btn-start').disabled = m.state !== 'lobby';
+  $('#wait-host').hidden = isHost;
+  $('#wait-host').textContent = m.state === 'game' ? 'Match in progress - you\'ll join the next one.' : 'Waiting for the host to start...';
+  const rigsOk = salvage;
+  if (!rigsOk && CAR_BY_ID[state.car].cls === 'rig') { state.car = 'bonesaw'; showCar(state.car); app.net.send({ t: 'car', car: state.car }); }
+  carCards($('#lobby-cars'), rigsOk);
+  $('#lobby-car-blurb').textContent = `${CAR_BY_ID[state.car].name}: ${CAR_BY_ID[state.car].blurb}`;
+}
+
+// ------------------------------------------------------------- network
+app.net.on('open', () => {
+  if (state.id && state.lobby) { hello(); app.net.send({ t: 'join', code: state.lobby.code }); }
+});
+app.net.on('welcome', (m) => {
+  state.id = m.id;
+  if (state.pendingJoin && state.name) {
+    hello();
+    app.net.send({ t: 'join', code: state.pendingJoin.toUpperCase() });
+    state.pendingJoin = null;
+  } else if (state.pendingJoin) {
+    $('#join-code').value = state.pendingJoin.toUpperCase();
+    $('#join-hint').textContent = 'You were invited! Pick a name and a car, then hit Join.';
+  }
+});
+app.net.on('err', (m) => { toast(m.msg); });
+app.net.on('lobby', (m) => {
+  const wasNull = !state.lobby;
+  renderLobby(m);
+  if (m.state === 'lobby' && state.session) endSession();
+  if (!state.session && m.state !== 'results') screen('lobby');
+  if (state.autoStart && wasNull && m.host === state.id) { state.autoStart = false; app.net.send({ t: 'start' }); }
+});
+app.net.on('start', (m) => {
+  endSession();
+  $('#results').hidden = true;
+  state.session = new GameSession(app, m);
+  screen('none');
+  app.audio.duck(false);
+});
+app.net.on('s', (m) => { if (state.session) state.session.onSnapshot(m); });
+app.net.on('results', (m) => {
+  showResults(m);
+});
+app.net.on('close', () => toast('Lost the server. Reconnecting...'));
+
+function endSession() {
+  if (state.session) { state.session.dispose(); state.session = null; }
+  $('#results').hidden = true;
+}
+
+function showResults(m) {
+  const r = m.results;
+  const el = $('#results');
+  const isHost = state.lobby && state.lobby.host === state.id;
+  let head, row;
+  if (r.mode === 'salvage') {
+    head = '<tr><th>#</th><th>Driver</th><th>Car</th><th>Vehicles</th><th>Mult</th><th>Damage bill</th></tr>';
+    row = (x) => `<td>${x.rank}</td><td>${escapeHtml(x.name)}</td><td>${CAR_BY_ID[x.car]?.name}</td><td>${x.vehicles}</td><td>x${x.mult}</td><td>${money(x.score)}</td>`;
+  } else {
+    head = '<tr><th>#</th><th>Driver</th><th>Car</th><th>Scraps</th><th>Wrecks</th><th>Best lap</th><th>Time</th></tr>';
+    row = (x) => `<td>${x.rank}</td><td>${escapeHtml(x.name)}${x.human ? '' : ' <i>bot</i>'}</td><td>${CAR_BY_ID[x.car]?.name}</td><td>${x.scraps}</td><td>${x.wrecks}</td><td>${x.best ? fmtTime(x.best) : '-'}</td><td>${x.finishT ? fmtTime(x.finishT) : (x.out ? 'OUT' : '-')}</td>`;
+  }
+  let board = '';
+  if (r.mode === 'dustlap' && m.board && m.board.length) {
+    board = '<h3>Dust Lap board</h3><ol class="lapboard">' + m.board.map(b => `<li>${fmtTime(b.t)} <b>${escapeHtml(b.name)}</b> ${CAR_BY_ID[b.car]?.name || ''}</li>`).join('') + '</ol>';
+  }
+  el.innerHTML = `<div class="panel"><h2>${MODES[r.mode].name} results</h2><table>${head}${r.rows.map(x => `<tr class="${x.id === state.id ? 'me' : ''}">${row(x)}</tr>`).join('')}</table>${board}
+    <div class="actions">${isHost ? '<button id="btn-back" class="primary">Back to lobby</button>' : '<span class="muted">Back to the lobby shortly...</span>'}</div></div>`;
+  el.hidden = false;
+  const back = $('#btn-back');
+  if (back) back.onclick = () => app.net.send({ t: 'back' });
+  app.audio.duck(true);
+}
+
+let toastT;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('on'), 3500);
+}
+
+// --------------------------------------------------------------- keys
+app.input.onKey = (code) => {
+  app.audio.unlock();
+  if (code === 'KeyM') toast(app.audio.toggleMusic() ? 'Radio on' : 'Radio off');
+  if (code === 'KeyV') toast(app.radio.toggleVoice() ? 'Static Sally will read her lines aloud' : 'Sally\'s voice off (captions only)');
+  if (code === 'KeyC' && state.session) state.session.camMode = (state.session.camMode + 1) % 2;
+  if (code === 'Escape' && state.session) $('#pause').hidden = !$('#pause').hidden;
+  if (code === 'KeyH') $('#help').hidden = !$('#help').hidden;
+};
+$('#btn-quit').onclick = () => { $('#pause').hidden = true; app.net.send({ t: 'leave' }); endSession(); state.lobby = null; history.replaceState(null, '', '/'); screen('title'); };
+$('#btn-resume').onclick = () => { $('#pause').hidden = true; };
+if ('ontouchstart' in window) { document.body.classList.add('touch'); app.input.bindTouch($('#touch')); }
+document.addEventListener('pointerdown', () => app.audio.unlock(), { once: true });
+
+// --------------------------------------------------------------- loop
+addEventListener('resize', () => {
+  app.renderer.setSize(innerWidth, innerHeight);
+  show.cam.aspect = innerWidth / innerHeight; show.cam.updateProjectionMatrix();
+  if (state.session) state.session.resize();
+});
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - lastT) / 1000);
+  lastT = now;
+  if (state.session) state.session.update(dt);
+  else {
+    show.a += dt * 0.35;
+    show.cam.position.set(Math.cos(show.a) * 9, 3.2, Math.sin(show.a) * 9);
+    show.cam.lookAt(0, 0.8, 0);
+    if (show.car) show.car.rotation.y = 0;
+    app.renderer.render(show.scene, show.cam);
+  }
+  requestAnimationFrame(frame);
+}
+show.cam.aspect = innerWidth / innerHeight; show.cam.updateProjectionMatrix();
+screen('title');
+requestAnimationFrame(frame);
+window.__dr = { app, state }; // handy for debugging in the console

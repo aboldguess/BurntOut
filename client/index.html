@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Dust Riot</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%F0%9F%94%A5</text></svg>">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<!-- title -->
+<section id="title" class="screen" hidden>
+  <div class="panel wide">
+    <h1 id="game-title">DUST RIOT</h1>
+    <p class="tag-line">Scrap-built cars. Endless convoys. One radio station left. Wreck your rivals, steal their Heat, ride the Juice.</p>
+    <div class="cols">
+      <div class="col">
+        <label>Your name <input id="name" maxlength="18" placeholder="Drifter" autocomplete="off"></label>
+        <h3>Pick your ride</h3>
+        <div id="cars" class="cars"></div>
+        <p id="car-blurb" class="muted"></p>
+      </div>
+      <div class="col narrow">
+        <h3>Start something</h3>
+        <label>Mode <select id="new-mode"></select></label>
+        <p id="mode-blurb" class="muted small"></p>
+        <button id="btn-solo" class="primary">Play now (you + bots)</button>
+        <button id="btn-create">Create a lobby for friends</button>
+        <h3>Join a lobby</h3>
+        <div class="row"><input id="join-code" maxlength="4" placeholder="CODE" autocomplete="off"><button id="btn-join">Join</button></div>
+        <p id="join-hint" class="muted small"></p>
+        <p class="muted small">Press <b>H</b> any time for controls.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- lobby -->
+<section id="lobby" class="screen" hidden>
+  <div class="panel wide">
+    <div class="lobby-head">
+      <h2>Lobby <span id="lobby-code" class="code"></span></h2>
+      <div class="row share"><input id="share-link" readonly><button id="btn-copy">Copy link</button></div>
+    </div>
+    <div class="cols">
+      <div class="col narrow">
+        <h3>Drivers <small>(up to 8, bots fill the rest)</small></h3>
+        <ul id="players"></ul>
+        <h3>Event</h3>
+        <label>Mode <select id="set-mode"></select></label>
+        <p id="lobby-mode-blurb" class="muted small"></p>
+        <label id="row-track">Track <select id="set-track"></select></label>
+        <label id="row-yard">Junction <select id="set-yard"></select></label>
+        <p id="lobby-track-blurb" class="muted small"></p>
+        <label id="row-laps">Laps <select id="set-laps"></select></label>
+        <label id="row-ai">Rivals <select id="set-ai"></select></label>
+        <button id="btn-start" class="primary">Start</button>
+        <p id="wait-host" class="muted"></p>
+        <button id="btn-leave">Leave lobby</button>
+      </div>
+      <div class="col">
+        <h3>Your ride</h3>
+        <div id="lobby-cars" class="cars"></div>
+        <p id="lobby-car-blurb" class="muted"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- in-game HUD -->
+<div id="hud" class="hud" hidden>
+  <div id="hud-title"></div>
+  <div id="spectating" hidden>SPECTATING - you'll drive in the next event</div>
+  <div id="hud-left" class="corner tl"></div>
+  <div id="hud-right" class="corner tr"></div>
+  <div id="feed"></div>
+  <div id="banner" class="banner"></div>
+  <div id="pops"></div>
+  <div class="dash">
+    <div id="tags"></div>
+    <div class="speedo"><span id="speed">0</span><small>km/h</small></div>
+    <div id="heat" class="heat">HEAT x1</div>
+    <div id="juice" class="juice"><div class="fill"></div><span>JUICE</span></div>
+  </div>
+  <canvas id="minimap" width="200" height="200"></canvas>
+</div>
+<div id="radio" class="radio"></div>
+
+<div id="touch">
+  <div class="l"><button data-key="LEFT">&#9664;</button><button data-key="RIGHT">&#9654;</button></div>
+  <div class="r"><button data-key="ACTION">E</button><button data-key="BOOST">JUICE</button><button data-key="DOWN">BRK</button><button data-key="UP">GAS</button></div>
+</div>
+
+<div id="results" class="overlay" hidden></div>
+
+<div id="pause" class="overlay" hidden>
+  <div class="panel">
+    <h2>Paused (the wasteland doesn't stop)</h2>
+    <button id="btn-resume" class="primary">Back to it</button>
+    <button id="btn-quit">Leave match</button>
+  </div>
+</div>
+
+<div id="help" class="overlay" hidden>
+  <div class="panel">
+    <h2>Controls</h2>
+    <table class="keys">
+      <tr><td>W / Up</td><td>Throttle</td></tr>
+      <tr><td>S / Down</td><td>Brake, reverse. Hold with steering at speed to power-slide.</td></tr>
+      <tr><td>A D / Left Right</td><td>Steer. While wrecked: <b>Deadstick</b>, steer your wreck into rivals.</td></tr>
+      <tr><td>Space / Shift</td><td>Burn <b>Juice</b> (boost)</td></tr>
+      <tr><td>E / Enter</td><td>Salvage: <b>Blowback</b> your wreck (or bail out early)</td></tr>
+      <tr><td>C</td><td>Chase / bonnet camera</td></tr>
+      <tr><td>M</td><td>KRAK 66.6 radio music on/off</td></tr>
+      <tr><td>V</td><td>Static Sally reads her lines aloud on/off</td></tr>
+      <tr><td>Esc</td><td>Pause menu</td></tr>
+    </table>
+    <h3>How to earn Juice</h3>
+    <p>Drive like you mean it: oncoming lane, near misses, tucking in behind a rival (drafting), power-slides and big air. <b>Scrap</b> a rival (shove them into a wall, the convoy or just hit them hard enough) to fill the tank and raise your <b>Heat</b>: up to x4, which makes the tank bigger and every stunt pay more. Crash on your own and you lose Heat and some Juice.</p>
+    <p class="muted small">Gamepad: right trigger gas, left trigger brake, stick steer, A Juice, B Blowback.</p>
+    <button onclick="document.getElementById('help').hidden=true" class="primary">Got it</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>
