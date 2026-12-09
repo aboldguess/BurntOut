@@ -106,6 +106,17 @@ function bannerTexture(text, sub, bg = '#2a1a10', fg = '#f2c14e') {
   return t;
 }
 
+// A sign that reads correctly from both sides (no mirrored text from behind).
+function sign(w, h, material) {
+  const g = new THREE.Group();
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+  back.rotation.y = Math.PI;
+  back.position.z = -0.05;
+  g.add(front, back);
+  return g;
+}
+
 function lights(scene) {
   const hemi = new THREE.HemisphereLight(0xffe2c0, 0x7a5a3a, 1.1);
   scene.add(hemi);
@@ -162,18 +173,62 @@ export function buildRaceWorld(scene, trackId) {
   scene.add(sky);
   const L = lights(scene);
   const { pts, N, halfWidth: hw } = track;
-  let minY = Infinity;
-  for (const p of pts) minY = Math.min(minY, p.y);
-  const groundY = minY - 2.5;
-
-  // ground
-  const groundTex = noiseTexture('#c4935e', 0.25);
-  groundTex.repeat.set(60, 60);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, color: 0xe0b080 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = groundY;
+  // terrain: a height field that hugs the road and rolls away into the desert
+  // (or, in the canyon, climbs into cliffs right beside the barrier)
+  const canyon = track.id === 'rustgut';
+  let sumY = 0;
+  for (const p of pts) sumY += p.y;
+  const baseY = sumY / N - 3;
+  const nearest = (x, z) => {
+    let best = Infinity, bi = 0;
+    for (let i = 0; i < N; i += 2) {
+      const d = (pts[i].x - x) ** 2 + (pts[i].z - z) ** 2;
+      if (d < best) { best = d; bi = i; }
+    }
+    for (let k = -2; k <= 2; k++) {
+      const i = (bi + k + N) % N, d = (pts[i].x - x) ** 2 + (pts[i].z - z) ** 2;
+      if (d < best) { best = d; bi = (bi + k + N) % N; }
+    }
+    return [Math.sqrt(best), pts[bi]];
+  };
+  const dunes = (x, z) => Math.sin(x * 0.011) * Math.cos(z * 0.013) * 5 + Math.sin(x * 0.031 + z * 0.023) * 2 + Math.sin(z * 0.05 - x * 0.02) * 0.8;
+  const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const heightAt = (x, z) => {
+    const [d, p] = nearest(x, z);
+    const road = p.y - 0.4;
+    if (canyon) {
+      const cliff = p.y + 16 + dunes(x, z) * 2.2 + Math.abs(Math.sin(x * 0.07) * Math.cos(z * 0.05)) * 8;
+      return road + (cliff - road) * smooth(hw + 2, hw + 14, d);
+    }
+    const far = baseY + dunes(x, z);
+    return road + (far - road) * smooth(hw + 6, hw + 70, d);
+  };
+  const TS = 2400, SEG = 240;
+  const tg = new THREE.PlaneGeometry(TS, TS, SEG, SEG);
+  tg.rotateX(-Math.PI / 2);
+  const tp = tg.attributes.position;
+  const tcol = new Float32Array(tp.count * 3);
+  const sand = new THREE.Color(0xe0b080), rock = new THREE.Color(0xa86a42), dark = new THREE.Color(0xc89868);
+  for (let i = 0; i < tp.count; i++) {
+    const x = tp.getX(i), z = tp.getZ(i);
+    const h = heightAt(x, z);
+    tp.setY(i, h);
+    const c = canyon ? rock.clone().lerp(sand, Math.max(0, Math.min(1, (h - baseY) / -20 + 0.3))) : sand.clone().lerp(dark, (Math.sin(x * 0.05) * Math.cos(z * 0.04) + 1) * 0.3);
+    tcol[i * 3] = c.r; tcol[i * 3 + 1] = c.g; tcol[i * 3 + 2] = c.b;
+  }
+  tg.setAttribute('color', new THREE.BufferAttribute(tcol, 3));
+  tg.computeVertexNormals();
+  const groundTex = noiseTexture('#ffffff', 0.25);
+  groundTex.repeat.set(160, 160);
+  const ground = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, vertexColors: true, flatShading: canyon }));
   ground.receiveShadow = true;
   scene.add(ground);
+  // beyond the height field: a flat apron out to the horizon
+  const apron = new THREE.Mesh(new THREE.RingGeometry(TS * 0.69, 6000, 48, 1), new THREE.MeshStandardMaterial({ color: 0xd8a878, roughness: 1 }));
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.y = baseY - 1;
+  scene.add(apron);
+  const groundY = baseY;
 
   // road ribbon (with ramps folded into the surface)
   const pos = [], uv = [], idx = [];
@@ -191,77 +246,43 @@ export function buildRaceWorld(scene, trackId) {
   rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   rg.setIndex(idx);
   rg.computeVertexNormals();
-  const road = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92 }));
+  const road = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }));
   road.receiveShadow = true;
   scene.add(road);
 
-  // embankment skirts under the road edges, down to the ground
-  const skirtPos = [], skirtIdx = [], skirtUv = [];
+  // guardrails where the physics walls are: a rusty rail on posts
+  const railMat = new THREE.MeshStandardMaterial({ map: railTexture(), roughness: 0.6, metalness: 0.6, side: THREE.DoubleSide });
+  const postGeo = new THREE.BoxGeometry(0.18, 1.1, 0.18);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.8, metalness: 0.4 });
+  const posts = new THREE.InstancedMesh(postGeo, postMat, Math.ceil(N / 1) * 2);
+  const m4 = new THREE.Matrix4();
+  let pc = 0;
   for (let side = -1; side <= 1; side += 2) {
-    const base = skirtPos.length / 3;
+    const rp = [], ri = [], ru = [];
+    const off = hw + 0.35;
     for (let i = 0; i <= N; i++) {
       const p = pts[i % N];
-      const y = p.y + p.ramp * RAMP_HEIGHT;
-      const ex = p.x + p.rx * sh * side, ez = p.z + p.rz * sh * side;
-      skirtPos.push(ex, y, ez, ex + p.rx * side * 10, groundY - 1, ez + p.rz * side * 10);
-      skirtUv.push(i * 0.3, 0, i * 0.3, 1);
-      if (i < N) { const a = base + i * 2; if (side > 0) skirtIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); else skirtIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
-    }
-  }
-  const sg = new THREE.BufferGeometry();
-  sg.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
-  sg.setAttribute('uv', new THREE.Float32BufferAttribute(skirtUv, 2));
-  sg.setIndex(skirtIdx);
-  sg.computeVertexNormals();
-  scene.add(new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ map: noiseTexture('#a87848', 0.3), roughness: 1, side: THREE.DoubleSide })));
-
-  // walls: scrap-iron barriers on flat tracks, jagged rock on canyon tracks
-  const canyon = track.id === 'rustgut';
-  const wallH = canyon ? 9 : 2.2;
-  const wallMat = canyon
-    ? new THREE.MeshStandardMaterial({ map: noiseTexture('#8a5a3a', 0.4), roughness: 1, flatShading: true, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ map: noiseTexture('#6e5a48', 0.45), roughness: 0.8, metalness: 0.3, side: THREE.DoubleSide });
-  const wr = rng(99);
-  for (let side = -1; side <= 1; side += 2) {
-    const wp = [], wi = [], wu = [];
-    for (let i = 0; i <= N; i++) {
-      const p = pts[i % N];
-      const y = p.y;
-      const off = hw + 0.2;
-      const jag = canyon ? (wr() * 4 + 1) : 0;
-      const lean = canyon ? 3 + wr() * 2 : 0.15;
       const bx = p.x + p.rx * off * side, bz = p.z + p.rz * off * side;
-      wp.push(bx, y - 0.5, bz, bx + p.rx * lean * side, y + wallH + jag, bz + p.rz * lean * side, bx + p.rx * (lean + 2) * side, y + wallH + jag, bz + p.rz * (lean + 2) * side);
-      wu.push(i * 0.25, 0, i * 0.25, 1, i * 0.25, 1.2);
-      if (i < N) {
-        const a = i * 3;
-        if (side > 0) wi.push(a, a + 3, a + 1, a + 1, a + 3, a + 4, a + 1, a + 4, a + 2, a + 2, a + 4, a + 5);
-        else wi.push(a, a + 1, a + 3, a + 1, a + 4, a + 3, a + 1, a + 2, a + 4, a + 2, a + 5, a + 4);
+      const y = p.y + p.ramp * RAMP_HEIGHT * 0;
+      rp.push(bx, y + 0.45, bz, bx, y + 1.0, bz);
+      ru.push(i * 0.5, 0, i * 0.5, 1);
+      if (i < N) { const a = i * 2; ri.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      if (i < N && i % 1 === 0) {
+        m4.makeTranslation(p.x + p.rx * (off + 0.15) * side, y + 0.5, p.z + p.rz * (off + 0.15) * side);
+        posts.setMatrixAt(pc++, m4);
       }
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(wu, 2));
-    g.setIndex(wi);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(ru, 2));
+    g.setIndex(ri);
     g.computeVertexNormals();
-    const wall = new THREE.Mesh(g, wallMat);
-    wall.receiveShadow = true; wall.castShadow = false;
-    scene.add(wall);
+    const rail = new THREE.Mesh(g, railMat);
+    rail.castShadow = true;
+    scene.add(rail);
   }
-  // hazard paint on flat barriers every so often
-  if (!canyon) {
-    const hz = new THREE.MeshStandardMaterial({ color: 0xc8a020, roughness: 0.7 });
-    const stripe = new THREE.BoxGeometry(0.3, 1.0, 3);
-    for (let i = 0; i < N; i += 25) {
-      const p = pts[i];
-      for (const side of [-1, 1]) {
-        const m = new THREE.Mesh(stripe, hz);
-        m.position.set(p.x + p.rx * (hw + 0.45) * side, p.y + 1.2, p.z + p.rz * (hw + 0.45) * side);
-        m.rotation.y = p.h;
-        scene.add(m);
-      }
-    }
-  }
+  posts.count = pc;
+  scene.add(posts);
 
   // ramps: rusty plate wedges with warning chevrons
   const rampMat = new THREE.MeshStandardMaterial({ map: rampTexture(), roughness: 0.7, metalness: 0.4 });
@@ -285,7 +306,7 @@ export function buildRaceWorld(scene, trackId) {
       pole.castShadow = true;
       g.add(pole);
     }
-    const banner = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 + 3, 4), new THREE.MeshBasicMaterial({ map: bannerTexture(GAME_NAME.toUpperCase(), 'KRAK 66.6  -  THE ONLY STATION LEFT'), side: THREE.DoubleSide }));
+    const banner = sign(hw * 2 + 3, 4, new THREE.MeshBasicMaterial({ map: bannerTexture(GAME_NAME.toUpperCase(), 'KRAK 66.6  -  THE ONLY STATION LEFT') }));
     banner.position.set(0, 9, 0);
     g.add(banner);
     // chequer on the road, made of rust and bone
@@ -298,7 +319,6 @@ export function buildRaceWorld(scene, trackId) {
     g.add(line);
     g.position.set(p.x, p.y, p.z);
     g.rotation.y = p.h;
-    // PlaneGeometry faces +z; banner should face along the track
     scene.add(g);
   }
 
@@ -318,14 +338,14 @@ export function buildRaceWorld(scene, trackId) {
   scatter(scene, mesaGeo, rockMat, 60, (rnd) => {
     const p = far(120, 2200)(rnd); if (!p) return null;
     const w = 30 + rnd() * 90, h = 25 + rnd() * 90;
-    return { x: p.x, y: groundY + h / 2 - 2, z: p.z, sx: w, sy: h, sz: w * (0.6 + rnd() * 0.8), ry: rnd() * 6 };
+    return { x: p.x, y: heightAt(p.x, p.z) + h / 2 - 2, z: p.z, sx: w, sy: h, sz: w * (0.6 + rnd() * 0.8), ry: rnd() * 6 };
   }, rand);
   // boulders
   const boulderGeo = new THREE.DodecahedronGeometry(1, 0);
   scatter(scene, boulderGeo, rockMat, 300, (rnd) => {
     const p = far(hw + 8, 300)(rnd); if (!p) return null;
     const s = 1 + rnd() * 5;
-    return { x: p.x, y: groundY + s * 0.4, z: p.z, sx: s, sy: s * (0.6 + rnd() * 0.6), sz: s, ry: rnd() * 6, rx: rnd() };
+    return { x: p.x, y: heightAt(p.x, p.z) + s * 0.3, z: p.z, sx: s, sy: s * (0.6 + rnd() * 0.6), sz: s, ry: rnd() * 6, rx: rnd() };
   }, rand);
   // dead cactus-like spines
   const spineGeo = new THREE.CylinderGeometry(0.35, 0.5, 1, 6);
@@ -333,14 +353,14 @@ export function buildRaceWorld(scene, trackId) {
   scatter(scene, spineGeo, spineMat, 260, (rnd) => {
     const p = far(hw + 6, 400)(rnd); if (!p) return null;
     const h = 2 + rnd() * 5;
-    return { x: p.x, y: groundY + h / 2, z: p.z, sx: 1, sy: h, sz: 1, rz: (rnd() - 0.5) * 0.3 };
+    return { x: p.x, y: heightAt(p.x, p.z) + h / 2 - 0.2, z: p.z, sx: 1, sy: h, sz: 1, rz: (rnd() - 0.5) * 0.3 };
   }, rand);
   // rusted car husks (generic boxes, half-buried)
   const huskGeo = new THREE.BoxGeometry(2, 1.2, 4.5);
   const huskMat = new THREE.MeshStandardMaterial({ color: 0x6a3a1e, roughness: 1, metalness: 0.3 });
   scatter(scene, huskGeo, huskMat, 120, (rnd) => {
     const p = far(hw + 6, 220)(rnd); if (!p) return null;
-    return { x: p.x, y: groundY + 0.3, z: p.z, sx: 1, sy: 1, sz: 1, ry: rnd() * 6, rz: (rnd() - 0.5) * 0.8, rx: (rnd() - 0.5) * 0.4 };
+    return { x: p.x, y: heightAt(p.x, p.z) + 0.2, z: p.z, sx: 1, sy: 1, sz: 1, ry: rnd() * 6, rz: (rnd() - 0.5) * 0.8, rx: (rnd() - 0.5) * 0.4 };
   }, rand);
   // pylons of a dead power line
   const pyl = new THREE.MeshStandardMaterial({ color: 0x3a3530, metalness: 0.6, roughness: 0.6 });
@@ -348,32 +368,49 @@ export function buildRaceWorld(scene, trackId) {
     const a = k / 18 * Math.PI * 2;
     const R = track.def.radius * 1.6;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 1.2, 28, 4), pyl);
-    m.position.set(Math.cos(a) * R, groundY + 14, Math.sin(a) * R);
+    const py = heightAt(Math.cos(a) * R, Math.sin(a) * R);
+    m.position.set(Math.cos(a) * R, py + 14, Math.sin(a) * R);
     m.rotation.z = (rand() - 0.5) * 0.25;
     scene.add(m);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(10, 0.5, 0.5), pyl);
-    arm.position.set(m.position.x, groundY + 26, m.position.z);
+    arm.position.set(m.position.x, py + 26, m.position.z);
     arm.rotation.y = -a;
     scene.add(arm);
   }
   // roadside billboards for fake wasteland brands
-  const ads = [['GUZZLE-O', 'FUEL THAT FIGHTS BACK'], ['KRAK 66.6', 'STATIC SALLY - DRIVETIME'], ['BOLT BARN', 'PARTS - NO QUESTIONS'], ['RIOT RUN', 'SCRAP OR BE SCRAPPED']];
+  const ads = [['GUZZLE-O', 'FUEL THAT FIGHTS BACK'], ['KRAK 66.6', 'STATIC SALLY - DRIVETIME'], ['BOLT BARN', 'PARTS - NO QUESTIONS'], ['SCRAPYARD', 'WE BUY WRECKS']];
   for (let k = 0; k < 8; k++) {
     const i = Math.floor((k + 0.5) / 8 * N);
     const p = pts[i];
     const side = k % 2 ? 1 : -1;
     const [a, b] = ads[k % ads.length];
     const bb = new THREE.Group();
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(16, 4), new THREE.MeshStandardMaterial({ map: bannerTexture(a, b, '#1e1410', k % 2 ? '#ff8a3a' : '#b8ff3a'), roughness: 0.8, side: THREE.DoubleSide }));
+    const board = sign(16, 4, new THREE.MeshStandardMaterial({ map: bannerTexture(a, b, '#1e1410', k % 2 ? '#ff8a3a' : '#b8ff3a'), roughness: 0.8 }));
     board.position.y = 8;
     bb.add(board);
     for (const s of [-1, 1]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 8, 0.4), pyl); leg.position.set(s * 6, 4, 0); bb.add(leg); }
-    bb.position.set(p.x + p.rx * (hw + 14) * side, p.y - 1, p.z + p.rz * (hw + 14) * side);
-    bb.rotation.y = p.h + Math.PI + side * 0.5;
+    const bx = p.x + p.rx * (hw + 14) * side, bz = p.z + p.rz * (hw + 14) * side;
+    bb.position.set(bx, heightAt(bx, bz) - 0.5, bz);
+    // face the drivers coming towards it, angled in toward the road
+    bb.rotation.y = Math.atan2(-p.tx - p.rx * side * 0.6, -p.tz - p.rz * side * 0.6);
     scene.add(bb);
   }
 
-  return { track, sky, lights: L, groundY, kind: 'race' };
+  return { track, sky, lights: L, groundY, heightAt, kind: 'race' };
+}
+
+function railTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 32;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 32);
+  grd.addColorStop(0, '#8a8478'); grd.addColorStop(0.3, '#b8b0a0'); grd.addColorStop(0.5, '#6a645a'); grd.addColorStop(0.7, '#a8a090'); grd.addColorStop(1, '#5a544a');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 32);
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${120 + Math.random() * 60},${50 + Math.random() * 30},20,${Math.random() * 0.6})`; g.fillRect(Math.random() * 128, Math.random() * 32, 2 + Math.random() * 6, 1 + Math.random() * 3); }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 function rampTexture() {
@@ -451,7 +488,7 @@ export function buildYardWorld(scene, yard) {
     for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 18, 5), tinMat); leg.position.set(a * 3, 9, b * 3); tw.add(leg); }
     const tank = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 6, 12), new THREE.MeshStandardMaterial({ color: 0x9a5a30, roughness: 0.9 }));
     tank.position.y = 21; tw.add(tank);
-    const label = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.2), new THREE.MeshBasicMaterial({ map: bannerTexture('SALVAGE', yard.name.toUpperCase()), side: THREE.DoubleSide }));
+    const label = sign(9, 2.2, new THREE.MeshBasicMaterial({ map: bannerTexture('SALVAGE', yard.name.toUpperCase()) }));
     label.position.set(0, 21, 5.05); tw.add(label);
     tw.position.set(-40, 0, 45);
     tw.traverse(o => { o.castShadow = true; });
@@ -464,7 +501,7 @@ export function buildYardWorld(scene, yard) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.35, 8, 24), new THREE.MeshBasicMaterial({ color: k === 2 ? 0xb8ff3a : 0xff7a2a }));
     const c = document.createElement('canvas'); c.width = 128; c.height = 128;
     const cg = c.getContext('2d'); cg.fillStyle = k === 2 ? '#b8ff3a' : '#ff7a2a'; cg.font = 'bold 80px Impact, sans-serif'; cg.textAlign = 'center'; cg.textBaseline = 'middle'; cg.fillText('x' + k, 64, 68);
-    const label = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, side: THREE.DoubleSide }));
+    const label = sign(3, 3, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
     g.add(ring, label);
     g.position.set(x, 3, z);
     scene.add(g);

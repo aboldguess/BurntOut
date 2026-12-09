@@ -81,6 +81,26 @@ export class FX {
     this.glow = new Pool(scene, 2000, true);
     this.debris = [];
     this.flashes = [];
+    // Pre-made lights and shockwave rings. Adding a light mid-game makes three.js
+    // recompile every material, which is what caused the hitch on the first
+    // explosion, so the lights always exist and just sit dark until needed.
+    this.lights = [];
+    for (let i = 0; i < 3; i++) {
+      const l = new THREE.PointLight(0xffa040, 0, 60, 1.5);
+      l.position.set(0, -500, 0);
+      scene.add(l);
+      this.lights.push(l);
+    }
+    this.rings = [];
+    const ringGeo = new THREE.RingGeometry(0.8, 1.2, 32);
+    for (let i = 0; i < 8; i++) {
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd8a0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.visible = false;
+      scene.add(ring);
+      this.rings.push(ring);
+    }
+    this.nextLight = 0; this.nextRing = 0;
     this.stormDust = null;
   }
 
@@ -114,12 +134,15 @@ export class FX {
       this.soft.add(x, y + 1, z, Math.cos(a) * s, 3 + Math.random() * 6, Math.sin(a) * s, 2.5 + Math.random() * 2, 4 * k, 14 * k, 0.18, 0.15, 0.13, 0.7, 0.8, -0.6);
     }
     this.sparks(x, y, z, 40);
-    const flash = new THREE.PointLight(0xffa040, 60 * k, 60 * k, 1.5);
+    const flash = this.lights[this.nextLight++ % this.lights.length];
+    flash.intensity = 60 * k; flash.distance = 60 * k;
     flash.position.set(x, y + 3, z);
-    this.scene.add(flash);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.2, 32), new THREE.MeshBasicMaterial({ color: 0xffd8a0, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2; ring.position.set(x, y + 0.3, z);
-    this.scene.add(ring);
+    const ring = this.rings[this.nextRing++ % this.rings.length];
+    ring.position.set(x, y + 0.3, z);
+    ring.scale.set(1, 1, 1);
+    ring.material.opacity = 0.8;
+    ring.visible = true;
+    this.flashes = this.flashes.filter(f => f.light !== flash && f.ring !== ring);
     this.flashes.push({ light: flash, ring, t: 0, r });
   }
 
@@ -155,7 +178,7 @@ export class FX {
       const s = 1 + f.t * f.r * 3;
       f.ring.scale.set(s, s, s);
       f.ring.material.opacity = Math.max(0, 0.8 - f.t * 1.6);
-      if (f.t > 0.8) { f.light.removeFromParent(); f.ring.removeFromParent(); f.dead = true; }
+      if (f.t > 0.8) { f.light.intensity = 0; f.ring.visible = false; f.dead = true; }
     }
     this.flashes = this.flashes.filter(f => !f.dead);
   }

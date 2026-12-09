@@ -1,7 +1,7 @@
 // One match on the client: scene, interpolation of everyone else, prediction
 // of your own car, cameras, HUD and event reactions.
 import * as THREE from 'three';
-import { buildTrack, buildYardTrack, TRACK_BY_ID, locate } from '/shared/track.js';
+import { buildTrack, buildYardTrack, TRACK_BY_ID, locate, RAMP_HEIGHT } from '/shared/track.js';
 import { stepCar, newCarState, KEY } from '/shared/physics.js';
 import { carParams, CAR_BY_ID, TRAFFIC_TYPES } from '/shared/cars.js';
 import { MODES, F, YARD_BY_ID } from '/shared/modes.js';
@@ -61,6 +61,7 @@ export class GameSession {
     this.hOffset = 0;
     this.P = this.you ? carParams(this.carIds.get(this.you)) : null;
     this.camMode = 0;
+    this.look = { yaw: 0, pitch: 0, idle: 9 };
     this.shake = 0;
     this.camPos = new THREE.Vector3(0, 10, -20);
     this.camLook = new THREE.Vector3();
@@ -78,6 +79,20 @@ export class GameSession {
     this.setupHud();
     this.app.radio.say('intro', this.mode, true);
     this.countdownShown = -1;
+    this.prewarm();
+  }
+
+  // Build every car and traffic type up front and compile all shaders now,
+  // so nothing new has to compile mid-race.
+  prewarm() {
+    for (const c of this.msg.cars) this.ensureCar(c.id).model.position.set(0, -200, 0);
+    const temp = TRAFFIC_TYPES.map((_, i) => { const m = buildTraffic(i); m.position.set(0, -200, 0); this.scene.add(m); return m; });
+    this.fx.explosion(0, -200, 0, 10);
+    this.fx.sparks(0, -200, 0, 5);
+    this.fx.dust(0, -200, 0, 0, 0);
+    this.fx.smoke(0, -200, 0);
+    try { this.app.renderer.compile(this.scene, this.camera); } catch { /* older drivers */ }
+    for (const m of temp) m.removeFromParent();
   }
 
   groundAt(x, z) {
@@ -231,7 +246,7 @@ export class GameSession {
     };
     switch (e.e) {
       case 'go':
-        this.banner('RIOT!', '', 'go'); a.beep(1320, 0.4);
+        this.banner('GO!', '', 'go'); a.beep(1320, 0.4);
         break;
       case 'scrap': {
         const kind = KIND_TEXT[e.k] || 'SCRAPPED';
@@ -272,6 +287,7 @@ export class GameSession {
         if (c) {
           const side = e.side === 'side' ? (Math.random() < 0.5 ? 'left' : 'right') : e.side;
           dentCar(c.model, side, Math.min(0.5, e.m * 2.2));
+          this.kick(e.id, side, e.m);
           const parts = breakParts(c.model, side, e.dmg, this.scene);
           for (const p of parts) this.fx.launch(p, c.vx || 0, 2, c.vz || 0);
           this.fx.sparks(c.model.position.x, c.model.position.y, c.model.position.z, 10);
@@ -458,23 +474,81 @@ export class GameSession {
     this.app.renderer.render(this.scene, this.camera);
   }
 
+  // Ground height including ramps, for any point.
+  surfaceY(x, z, hintObj) {
+    const o = hintObj || {};
+    locate(this.track, x, z, o.i ?? -1, o);
+    return o.y + (o.ramp || 0) * RAMP_HEIGHT;
+  }
+
+  // Pitch and roll: the chassis follows slopes and ramps, noses along its
+  // flight path in the air, squats and dives under throttle and brakes, leans
+  // in corners, and gets kicked by impacts. Spring-damped so it settles.
+  tiltCar(c, s, dt) {
+    if (c.pitch === undefined) { c.pitch = 0; c.roll = 0; c.pv = 0; c.rv = 0; c.heave = 0; c.hv = 0; c.lastV = s.v || 0; c.lastH = s.h; c.locF = {}; c.locB = {}; c.locL = {}; c.locR = {}; }
+    if (dt <= 0) return;
+    if (s.f & F.WRECK) { c.pitch += (0 - c.pitch) * Math.min(1, dt * 5); c.roll += (0 - c.roll) * Math.min(1, dt * 5); return; }
+    const fx = Math.sin(s.h), fz = Math.cos(s.h), rx = -fz, rz = fx;
+    const L = 1.8, W = 1.0;
+    let tp, tr;
+    const v = s.v || 0;
+    if (s.f & F.AIR) {
+      const hs = Math.max(8, Math.abs(v));
+      tp = -Math.atan2(c.vy || 0, hs) * 0.8;
+      tr = c.roll * 0.98;
+    } else {
+      const yf = this.surfaceY(s.x + fx * L, s.z + fz * L, c.locF), yb = this.surfaceY(s.x - fx * L, s.z - fz * L, c.locB);
+      const yl = this.surfaceY(s.x - rx * W, s.z - rz * W, c.locL), yr = this.surfaceY(s.x + rx * W, s.z + rz * W, c.locR);
+      tp = -Math.atan2(yf - yb, L * 2);
+      tr = Math.atan2(yr - yl, W * 2);
+      // weight transfer
+      const acc = (v - c.lastV) / dt;
+      let yaw = s.h - c.lastH; while (yaw > Math.PI) yaw -= Math.PI * 2; while (yaw < -Math.PI) yaw += Math.PI * 2;
+      const lat = v * yaw / dt;
+      tp += Math.max(-0.07, Math.min(0.07, -acc * 0.0035));
+      tr += Math.max(-0.09, Math.min(0.09, lat * 0.0028));
+      if (s.f & F.BOOST) tp -= 0.025;
+    }
+    c.lastV = v; c.lastH = s.h;
+    const k = 120, d = 16;
+    c.pv += ((tp - c.pitch) * k - c.pv * d) * dt;
+    c.rv += ((tr - c.roll) * k - c.rv * d) * dt;
+    c.hv += ((0 - c.heave) * 160 - c.hv * 14) * dt;
+    c.pitch += c.pv * dt; c.roll += c.rv * dt; c.heave += c.hv * dt;
+    // landing thump
+    if (c.wasAir && !(s.f & F.AIR)) { c.hv -= 3; c.pv -= 1.5; }
+    c.wasAir = !!(s.f & F.AIR);
+  }
+
+  kick(id, side, m) {
+    const c = this.cars.get(id);
+    if (!c || c.pitch === undefined) return;
+    const k = Math.min(6, 2 + m * 30);
+    if (side === 'front') c.pv += k; else if (side === 'back') c.pv -= k;
+    else if (side === 'left') c.rv -= k; else if (side === 'right') c.rv += k;
+    else c.rv += (Math.random() - 0.5) * k * 2;
+    c.hv += k * 0.2;
+  }
+
   applyCar(c, s, dt) {
     const m = c.model;
     const prev = m.position.clone();
     m.visible = !(s.f & F.OUT) || (s.f & F.WRECK);
     if (s.f & F.GHOST) m.visible = Math.floor(performance.now() / 90) % 2 === 0;
     m.position.set(s.x, s.y, s.z);
-    m.rotation.y = s.h;
-    if (dt > 0) { c.vx = (s.x - prev.x) / dt; c.vz = (s.z - prev.z) / dt; }
+    if (dt > 0) { c.vx = (s.x - prev.x) / dt; c.vz = (s.z - prev.z) / dt; c.vy = (s.y - prev.y) / dt; }
     const body = m.userData.body;
+    this.tiltCar(c, s, dt);
+    m.rotation.order = 'YXZ';
+    m.rotation.set(c.pitch, s.h, c.roll);
     if (s.f & F.WRECK) {
       body.rotation.set(s.pitch, 0, s.roll);
       body.position.y = 0.6;
     } else {
-      // lean into slides, nose up in the air, squat under boost
+      // the body slides out a little relative to the wheels when drifting
       const slipYaw = Math.max(-0.45, Math.min(0.45, -(s.slip || 0) * 0.05));
-      body.rotation.set((s.f & F.AIR) ? -0.12 : (s.f & F.BOOST) ? -0.03 : (s.f & F.BRAKE) ? 0.03 : 0, slipYaw, Math.max(-0.08, Math.min(0.08, (s.slip || 0) * 0.01)));
-      body.position.y = 0;
+      body.rotation.set(0, slipYaw, 0);
+      body.position.y = c.heave || 0;
     }
     for (const w of m.userData.wheels) if (w.parent) w.children[0].rotation.x += (s.v || 0) * dt / 0.45;
     const boosting = !!(s.f & F.BOOST);
@@ -514,7 +588,13 @@ export class GameSession {
       const jump = Math.abs(ta[2] - tb[2]) + Math.abs(ta[4] - tb[4]) > 40;
       const k = jump ? 1 : t;
       m.position.set(ta[2] + (tb[2] - ta[2]) * k, ta[3] + (tb[3] - ta[3]) * k, ta[4] + (tb[4] - ta[4]) * k);
-      m.rotation.y = lerpAngle(ta[5], tb[5], k);
+      const th = lerpAngle(ta[5], tb[5], k);
+      if (!tm.locF) { tm.locF = {}; tm.locB = {}; }
+      const hl = TRAFFIC_TYPES[tb[1]].len * 0.4;
+      const yf = this.surfaceY(m.position.x + Math.sin(th) * hl, m.position.z + Math.cos(th) * hl, tm.locF);
+      const yb = this.surfaceY(m.position.x - Math.sin(th) * hl, m.position.z - Math.cos(th) * hl, tm.locB);
+      m.rotation.order = 'YXZ';
+      m.rotation.set(-Math.atan2(yf - yb, hl * 2), th, 0);
       const body = m.userData.body;
       body.rotation.z = tb[7] || 0;
       if (tb[6]) {
@@ -544,8 +624,15 @@ export class GameSession {
     } else {
       const sp = Math.min(1, Math.abs(s.v) / 80);
       const back = 7.5 + sp * 2.5;
-      want = pos.clone().addScaledVector(fwd, -back).add(new THREE.Vector3(0, 3 + sp * 0.4, 0));
-      look = pos.clone().addScaledVector(fwd, 6).add(new THREE.Vector3(0, 1.2, 0));
+      // mouse look swings the camera round the car, then drifts back behind it
+      const L = this.look;
+      L.idle += dt;
+      if (L.idle > 1.2) { const f = Math.exp(-dt * 2.5); L.yaw *= f; L.pitch *= f; }
+      const cy = Math.cos(L.yaw), sy = Math.sin(L.yaw);
+      const dir = new THREE.Vector3(fwd.x * cy + fwd.z * sy, 0, -fwd.x * sy + fwd.z * cy);
+      const elev = 3 + sp * 0.4 + L.pitch * 8;
+      want = pos.clone().addScaledVector(dir, -back * Math.cos(L.pitch * 0.8)).add(new THREE.Vector3(0, elev, 0));
+      look = pos.clone().addScaledVector(dir, 6 * Math.max(0, Math.cos(L.yaw))).add(new THREE.Vector3(0, 1.2, 0));
       this.wreckCamA = Math.atan2(want.z - pos.z, want.x - pos.x);
     }
     const k = this.camMode === 1 && !wreck ? 1 : 1 - Math.exp(-dt * (wreck ? 2 : 9));
@@ -635,6 +722,13 @@ export class GameSession {
     }
     if (left !== this.lastLeft) { h.left.innerHTML = left; this.lastLeft = left; }
     if (right !== this.lastRight) { h.right.innerHTML = right; this.lastRight = right; }
+  }
+
+  mouseLook(dx, dy) {
+    const L = this.look;
+    L.yaw = Math.max(-Math.PI, Math.min(Math.PI, L.yaw - dx * 0.005));
+    L.pitch = Math.max(-0.25, Math.min(0.9, L.pitch + dy * 0.004));
+    L.idle = 0;
   }
 
   resize() {

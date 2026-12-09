@@ -197,6 +197,7 @@ app.net.on('results', (m) => {
 app.net.on('close', () => toast('Lost the server. Reconnecting...'));
 
 function endSession() {
+  if (document.pointerLockElement) document.exitPointerLock();
   if (state.session) { state.session.dispose(); state.session = null; }
   $('#results').hidden = true;
 }
@@ -245,6 +246,12 @@ app.input.onKey = (code) => {
 };
 $('#btn-quit').onclick = () => { $('#pause').hidden = true; app.net.send({ t: 'leave' }); endSession(); state.lobby = null; history.replaceState(null, '', '/'); screen('title'); };
 $('#btn-resume').onclick = () => { $('#pause').hidden = true; };
+// mouse look: click the game to grab the mouse (Esc lets go), or just drag
+canvas.addEventListener('click', () => { if (state.session && !document.pointerLockElement && $('#pause').hidden && canvas.requestPointerLock) canvas.requestPointerLock(); });
+addEventListener('mousemove', (e) => {
+  if (!state.session) return;
+  if (document.pointerLockElement === canvas || (e.buttons & 1 && e.target === canvas)) state.session.mouseLook(e.movementX, e.movementY);
+});
 if ('ontouchstart' in window) { document.body.classList.add('touch'); app.input.bindTouch($('#touch')); }
 document.addEventListener('pointerdown', () => app.audio.unlock(), { once: true });
 

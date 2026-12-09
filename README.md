@@ -43,6 +43,7 @@ If the port is in use the server moves up to the next free one and tells you whi
 | A D / Left Right | Steer. While wrecked: **Deadstick** your wreck into rivals |
 | Space / Shift | Burn **Juice** (boost) |
 | E / Enter | Salvage: set off your **Blowback** (or bail out early) |
+| Mouse | Look around: click the game to grab the mouse (Esc lets go), or drag |
 | C | Chase or bonnet camera |
 | M | Radio music on/off |
 | V | Let the radio host read her lines aloud (browser speech) |

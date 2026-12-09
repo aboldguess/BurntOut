@@ -69,9 +69,15 @@ export function stepCar(c, keys, dt, track, P, env) {
       c.vy = speed * 0.24;
       c.y += c.vy * dt;
     } else {
-      // gentle crest float: follow the ground, but don't stick to sharp drops
-      c.y = ground;
-      c.vy = 0;
+      // follow the ground, but fly off crests that drop away faster than gravity
+      const vyGround = Math.max(-40, Math.min(40, (ground - c.y) / dt));
+      if (speed > 22 && vyGround < c.vy - GRAVITY * dt * 1.6 && c.y - ground > 0.05) {
+        c.air = true; c.airT = 0;
+        c.y += c.vy * dt;
+      } else {
+        c.y = ground;
+        c.vy = vyGround;
+      }
     }
   } else {
     c.vy -= GRAVITY * dt;
