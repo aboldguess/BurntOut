@@ -1,7 +1,7 @@
 {
-  "name": "dust-riot",
+  "name": "dust",
   "version": "0.1.0",
-  "description": "Dust Riot: an original multiplayer wasteland takedown racer for the browser (Three.js client, Node server).",
+  "description": "Dust: an original multiplayer wasteland takedown racer for the browser (Three.js client, Node server).",
   "type": "module",
   "main": "server/server.js",
   "scripts": {

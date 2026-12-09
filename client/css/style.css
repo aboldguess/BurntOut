@@ -101,3 +101,7 @@ body.touch #touch { display: flex; position: fixed; inset: auto 0 0 0; justify-c
 #touch button { pointer-events: auto; width: 64px; height: 64px; margin: 4px; border-radius: 50%; opacity: 0.7; font-size: 0.8rem; padding: 0; }
 #touch button.on { background: var(--rust); }
 body.touch .dash { bottom: 90px; }
+
+#game-title { margin: 0 0 4px; text-shadow: none; transform: rotate(-2deg); line-height: 0; }
+.logo { width: min(520px, 80vw); height: auto; display: block; }
+.logo-text { font-family: "Stardos Stencil", "Black Ops One", Impact, "Arial Black", sans-serif; font-size: 200px; font-weight: 900; letter-spacing: 10px; }

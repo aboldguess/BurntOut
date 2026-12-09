@@ -1,8 +1,8 @@
-# Dust Riot
+# DUST
 
 An original multiplayer arcade racer for the browser: scrap-built cars, wasteland highways full of convoy traffic, and a game built around wrecking your rivals. Up to 8 drivers per lobby, bots fill the empty seats, friends join with a link.
 
-> The `takedawn/` folder holds the TakeDawn fork this repo started from. It's kept for reference only: Dust Riot uses none of its code, assets, names, tracks, cars or audio.
+> The `takedawn/` folder holds the TakeDawn fork this repo started from. It's kept for reference only: DUST uses none of its code, assets, names, tracks, cars or audio.
 
 ## Run it
 

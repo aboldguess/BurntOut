@@ -96,7 +96,6 @@ function fillSelect(sel, items, value) {
 
 // title
 $('#name').value = state.name;
-$('#game-title').textContent = GAME_NAME.toUpperCase();
 carCards($('#cars'), false);
 $('#car-blurb').textContent = `${CAR_BY_ID[state.car].name}: ${CAR_BY_ID[state.car].blurb}`;
 fillSelect($('#new-mode'), Object.entries(MODES).map(([k, m]) => [k, m.name]), 'run');

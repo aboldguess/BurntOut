@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Dust Riot</title>
+<title>DUST</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%F0%9F%94%A5</text></svg>">
 <script type="importmap">
@@ -16,7 +16,33 @@
 <!-- title -->
 <section id="title" class="screen" hidden>
   <div class="panel wide">
-    <h1 id="game-title">DUST RIOT</h1>
+    <h1 id="game-title" aria-label="DUST">
+      <svg class="logo" viewBox="0 0 640 210" role="img" aria-hidden="true">
+        <defs>
+          <!-- stencil bridges: thin gaps that break each letter -->
+          <mask id="stencil">
+            <rect width="640" height="210" fill="#fff"/>
+            <rect x="0" y="98" width="640" height="9" fill="#000"/>
+            <rect x="92" y="20" width="9" height="180" fill="#000"/>
+            <rect x="398" y="20" width="9" height="80" fill="#000"/>
+            <rect x="523" y="20" width="9" height="180" fill="#000"/>
+            <!-- the skid scours the paint off the U -->
+            <path d="M150 210 C 210 150, 250 90, 330 0 L 372 0 C 292 92, 252 152, 192 210 Z" fill="#000" opacity="0.55"/>
+          </mask>
+          <pattern id="tread" width="18" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(-48)">
+            <rect width="18" height="22" fill="#1a0f08"/>
+            <path d="M0 4 L9 11 L18 4 M0 15 L9 22 L18 15" stroke="#6a4428" stroke-width="4" fill="none"/>
+          </pattern>
+        </defs>
+        <g mask="url(#stencil)">
+          <text x="320" y="185" text-anchor="middle" class="logo-text" fill="#3a1608" transform="translate(7 7)">DUST</text>
+          <text x="320" y="185" text-anchor="middle" class="logo-text" fill="#ff7a2a">DUST</text>
+        </g>
+        <!-- tyre skid cutting through the U -->
+        <path d="M168 210 C 226 150, 266 92, 344 2 L 360 2 C 282 94, 242 152, 184 210 Z" fill="url(#tread)" opacity="0.92"/>
+        <path d="M132 210 C 190 150, 230 92, 308 2 L 318 2 C 240 94, 200 152, 142 210 Z" fill="url(#tread)" opacity="0.55"/>
+      </svg>
+    </h1>
     <p class="tag-line">Scrap-built cars. Endless convoys. One radio station left. Wreck your rivals, steal their Heat, ride the Juice.</p>
     <div class="cols">
       <div class="col">

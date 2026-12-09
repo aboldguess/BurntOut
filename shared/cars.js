@@ -1,4 +1,4 @@
-// Dust Riot vehicle roster. Every name, class and design here is original to
+// Dust vehicle roster. Every name, class and design here is original to
 // this game. Stats are 1..10: speed (top speed) and weight (ram power and
 // resistance to being shoved, at the cost of acceleration and turning).
 

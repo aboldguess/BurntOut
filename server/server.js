@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Dust Riot game server: serves the browser client and runs the lobbies.
+// Dust game server: serves the browser client and runs the lobbies.
 //
 //   node server/server.js [--port 8080] [--localhost | --lan | --host <addr>]
 //

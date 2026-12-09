@@ -1,6 +1,6 @@
-// Game modes and the house vocabulary. All original to Dust Riot.
+// Game modes and the house vocabulary. All original to Dust.
 
-export const GAME_NAME = 'Dust Riot';
+export const GAME_NAME = 'DUST';
 
 export const TERMS = {
   boost: 'Juice',
