@@ -4,10 +4,11 @@ import { Net } from './net.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { Radio } from './radio.js';
+import './haze.js'; // patches the fog shader, so it has to come before any material
 import { makeRenderer } from './world.js';
 import { Post, QUALITY, defaultQuality } from './post.js';
 import { buildCar } from './models.js';
-import { GameSession, escapeHtml, fmtTime, money } from './game.js';
+import { GameSession, envMap, escapeHtml, fmtTime, money } from './game.js';
 import { CARS, CAR_BY_ID, CLASSES } from '/shared/cars.js';
 import { MODES, SALVAGE_YARDS, GAME_NAME } from '/shared/modes.js';
 import { TRACKS } from '/shared/track.js';
@@ -46,7 +47,8 @@ const show = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(40, in
   const s = show.scene;
   s.background = new THREE.Color(0x2a1a12);
   s.fog = new THREE.Fog(0x2a1a12, 18, 60);
-  s.add(new THREE.HemisphereLight(0xffd0a0, 0x402010, 1.2));
+  s.environment = envMap(app); s.environmentIntensity = 0.55;
+  s.add(new THREE.HemisphereLight(0xffd0a0, 0x402010, 0.8));
   const key = new THREE.DirectionalLight(0xffb070, 3); key.position.set(-6, 8, 4); key.castShadow = true; s.add(key);
   const rim = new THREE.DirectionalLight(0x80c0ff, 1.2); rim.position.set(6, 3, -6); s.add(rim);
   const floor = new THREE.Mesh(new THREE.CylinderGeometry(7, 7.5, 0.4, 40), new THREE.MeshStandardMaterial({ color: 0x5a3a24, roughness: 0.9 }));
@@ -239,9 +241,9 @@ function toast(msg) {
 }
 
 // ------------------------------------------------------------ quality
-function setQuality(k) {
+function setQuality(k, remember = true) {
   app.quality = k;
-  localStorage.setItem('dust.quality', k);
+  if (remember) localStorage.setItem('dust.quality', k);
   app.post.apply(k);
   const relight = (scene) => scene && scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
   relight(show.scene);
@@ -279,17 +281,30 @@ addEventListener('resize', () => {
   show.cam.aspect = innerWidth / innerHeight; show.cam.updateProjectionMatrix();
   if (state.session) state.session.resize();
 });
+// If nobody has picked a quality and the machine is struggling, step it down.
+const fps = { n: 0, t: 0 };
+function watchFps(now) {
+  if (localStorage.getItem('dust.quality') || document.hidden) { fps.n = 0; return; }
+  if (!fps.n || now - fps.last > 500) { fps.n = 1; fps.t = fps.last = now; return; }
+  fps.last = now;
+  if (++fps.n && now - fps.t > 5000) {
+    const rate = fps.n * 1000 / (now - fps.t);
+    fps.n = 0;
+    const keys = Object.keys(QUALITY), k = keys.indexOf(app.quality);
+    if (rate < 38 && k > 0) { setQuality(keys[k - 1], false); toast(`Graphics set to ${QUALITY[keys[k - 1]].name} to keep things smooth (G to change)`); }
+  }
+}
 let lastT = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000);
   lastT = now;
-  if (state.session) state.session.update(dt);
+  if (state.session) { state.session.update(dt); watchFps(now); }
   else {
     show.a += dt * 0.35;
     show.cam.position.set(Math.cos(show.a) * 9, 3.2, Math.sin(show.a) * 9);
     show.cam.lookAt(0, 0.8, 0);
     if (show.car) show.car.rotation.y = 0;
-    app.post.render(show.scene, show.cam);
+    app.post.render(show.scene, show.cam, { sun: false });
   }
   requestAnimationFrame(frame);
 }

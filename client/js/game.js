@@ -6,8 +6,9 @@ import { stepCar, newCarState, KEY } from '/shared/physics.js';
 import { carParams, CAR_BY_ID, TRAFFIC_TYPES } from '/shared/cars.js';
 import { MODES, F, YARD_BY_ID } from '/shared/modes.js';
 import { buildRaceWorld, buildYardWorld } from './world.js';
-import { buildCar, buildTraffic, dentCar, breakParts } from './models.js';
+import { buildCar, buildTraffic, dentCar, breakParts, charMaterial, flameTime } from './models.js';
 import { FX, Skids } from './fx.js';
+import { haze } from './haze.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const STEP_DT = 1 / 60;
@@ -50,7 +51,7 @@ export class GameSession {
     }
     scene.environment = envMap(this.app);
     scene.environmentIntensity = 0.45;
-    this.fx = new FX(scene, (x, z) => this.groundAt(x, z));
+    this.fx = new FX(scene, (x, z, hint) => this.groundAt(x, z, hint));
     this.skids = new Skids(scene, 1600);
     this.cars = new Map();
     this.traffic = new Map();
@@ -92,7 +93,9 @@ export class GameSession {
     const sun = this.world.lights.sun;
     sun.castShadow = q.shadows;
     if (sun.shadow.mapSize.x !== q.shadowMap) { sun.shadow.mapSize.set(q.shadowMap, q.shadowMap); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-    this.fx.density = q.particles;
+    this.fx.setQuality(q);
+    haze.y = this.mode === 'salvage' ? 0.005 : 0.006; haze.w = q.wisps ? 1 : 0;
+    { const sc = sun.shadow.camera; sc.left = sc.bottom = -q.shadowBox; sc.right = sc.top = q.shadowBox; sc.updateProjectionMatrix(); }
     if (this.skids) this.skids.setMax(q.skids);
   }
 
@@ -102,16 +105,21 @@ export class GameSession {
     for (const c of this.msg.cars) this.ensureCar(c.id).model.position.set(0, -200, 0);
     const temp = TRAFFIC_TYPES.map((_, i) => { const m = buildTraffic(i); m.position.set(0, -200, 0); this.scene.add(m); return m; });
     this.fx.explosion(0, -200, 0, 10);
-    this.fx.sparks(0, -200, 0, 5);
-    this.fx.dust(0, -200, 0, 0, 0);
-    this.fx.smoke(0, -200, 0);
+    this.fx.shrapnel(0, -200, 0, 9, 0, 0, null, 4);
+    this.fx.update(0.016, this.camera);
+    const flames = [...this.cars.values()].flatMap(c => [...c.model.userData.flames, ...c.model.userData.brakes]);
+    for (const f of flames) f.visible = true;
     try { this.app.renderer.compile(this.scene, this.camera); } catch { /* older drivers */ }
     for (const m of temp) m.removeFromParent();
+    for (const f of flames) f.visible = false;
+    this.fx.clear();
   }
 
-  groundAt(x, z) {
-    if (this.mode === 'salvage') return 0;
-    return locate(this.track, x, z, this.locOut.i ?? -1, this.locOut).y;
+  // Pass the same hint object for one moving thing to keep lookups cheap.
+  groundAt(x, z, hint) {
+    const o = hint || {};
+    locate(this.track, x, z, o.i ?? -1, o);
+    return o.y + (o.ramp || 0) * RAMP_HEIGHT;
   }
 
   // ------------------------------------------------------------------- HUD
@@ -265,7 +273,7 @@ export class GameSession {
       case 'scrap': {
         const kind = KIND_TEXT[e.k] || 'SCRAPPED';
         this.wreckModel(e.id, 1.2);
-        this.fx.explosion(e.x, e.y, e.z, 6);
+        this.fx.explosion(e.x, e.y, e.z, 7, this.cars.get(e.id)?.model.userData.color);
         this.feed(`${name(e.by)} <span class="k">${kind.toLowerCase()}</span> ${name(e.id)}${e.pay ? ' <span class="pay">PAYBACK</span>' : ''}`);
         if (this.isMe(e.by)) {
           this.banner('SCRAPPED!', `${escapeHtml(this.names.get(e.id) || '')} - ${kind}${e.pay ? ' - PAYBACK' : ''}`, 'scrap');
@@ -286,7 +294,7 @@ export class GameSession {
       }
       case 'wreck':
         this.wreckModel(e.id, 1);
-        this.fx.explosion(e.x, e.y, e.z, 4);
+        this.fx.explosion(e.x, e.y, e.z, 5, this.cars.get(e.id)?.model.userData.color);
         if (this.isMe(e.id)) {
           if (this.mode !== 'salvage') { this.banner('WRECKED', 'Deadstick: steer your wreck into a rival', 'wrecked'); r.say('selfWreck', null, true); }
           else this.banner('IMPACT!', 'Steer the wreck. Blowback when it\'s armed (E)', 'wrecked');
@@ -302,15 +310,24 @@ export class GameSession {
           const side = e.side === 'side' ? (Math.random() < 0.5 ? 'left' : 'right') : e.side;
           dentCar(c.model, side, Math.min(0.5, e.m * 2.2));
           this.kick(e.id, side, e.m);
-          const parts = breakParts(c.model, side, e.dmg, this.scene);
-          for (const p of parts) this.fx.launch(p, c.vx || 0, 2, c.vz || 0);
-          this.fx.sparks(c.model.position.x, c.model.position.y, c.model.position.z, 10);
+          this.shed(c, side, e.dmg, 2);
+          // throw the sparks from the corner that got hit
+          const mp = c.model.position, h = c.model.rotation.y, S = c.model.userData.S;
+          const fo = side === 'front' ? S.L / 2 : side === 'back' ? -S.L / 2 : 0, so = side === 'left' ? S.W / 2 : side === 'right' ? -S.W / 2 : 0;
+          const px = mp.x + Math.sin(h) * fo + Math.cos(h) * so, pz = mp.z + Math.cos(h) * fo - Math.sin(h) * so;
+          const k = Math.min(1, e.m * 8);
+          this.fx.sparks(px, mp.y + 0.2, pz, 10 + k * 22, c.vx || 0, c.vz || 0, 0.7 + k * 0.6);
+          this.fx.shrapnel(px, mp.y, pz, 2 + k * 9, c.vx || 0, c.vz || 0, c.model.userData.color, k > 0.4 ? 8 : 0, 0.6);
         }
         if (this.isMe(e.id)) { this.shake = Math.max(this.shake, Math.min(0.6, e.m * 4)); a.bump(); }
         break;
       }
       case 'scrape':
-        this.fx.sparks(e.x, this.groundAt(e.x, e.z), e.z, 6);
+        {
+          const c = this.cars.get(e.id);
+          this.fx.sparks(e.x, this.groundAt(e.x, e.z) + 0.3, e.z, 14, (c?.vx || 0) * 0.8, (c?.vz || 0) * 0.8, 0.6);
+          if (c) c.grind = 0.35;
+        }
         if (this.myCar && Math.hypot(this.myCar.model.position.x - e.x, this.myCar.model.position.z - e.z) < 6) a.scrape();
         break;
       case 'bump':
@@ -343,7 +360,7 @@ export class GameSession {
         } else if (e.p === 1) this.feed(`${name(e.id)} takes the win`);
         break;
       case 'elim':
-        this.fx.explosion(e.x, e.y, e.z, 12);
+        this.fx.explosion(e.x, e.y, e.z, 13, this.cars.get(e.id)?.model.userData.color);
         this.feed(`${name(e.id)} <span class="k">eliminated</span>`);
         if (this.isMe(e.id)) { this.banner('ELIMINATED', 'Last place gets the fireworks', 'wrecked'); r.say('elimMe', null, true); }
         else r.say('elim');
@@ -381,10 +398,19 @@ export class GameSession {
     if (!c) return;
     for (const side of ['front', 'left', 'right', 'back', 'top']) {
       if (Math.random() < 0.6) dentCar(c.model, side, 0.25 * amount);
-      const parts = breakParts(c.model, side, amount, this.scene);
-      for (const p of parts) this.fx.launch(p, c.vx || 0, 4, c.vz || 0);
+      this.shed(c, side, amount, 4);
     }
+    const p = c.model.position;
+    this.fx.shrapnel(p.x, p.y, p.z, 16, c.vx || 0, c.vz || 0, c.model.userData.color, 26);
     c.smoke = 3;
+  }
+
+  // Knock loose parts off one side. Glass bursts, everything else flies.
+  shed(c, side, damage, lift) {
+    for (const p of breakParts(c.model, side, damage, this.scene)) {
+      if (p.userData.part === 'glass') { this.fx.shrapnel(p.position.x, p.position.y - 0.8, p.position.z, 0, c.vx || 0, c.vz || 0, null, 16); p.removeFromParent(); }
+      else this.fx.launch(p, c.vx || 0, lift, c.vz || 0);
+    }
   }
 
   rebuildCar(id) {
@@ -485,7 +511,7 @@ export class GameSession {
     // engine
     const me = states.get(this.you);
     if (me && this.P) this.app.audio.engine(me.v, this.P.maxSpeed, !!(me.f & F.BOOST), !!(this.keys & KEY.UP), !!(me.f & (F.WRECK | F.OUT)));
-    this.app.post.render(this.scene, this.camera, { storm: this.storm, boost: me && (me.f & F.BOOST) ? 1 : 0, slow: this.slow < 0.9 ? 1 : 0 });
+    this.app.post.render(this.scene, this.camera, { storm: this.storm, boost: me && (me.f & F.BOOST) ? 1 : 0, slow: this.slow < 0.9 ? 1 : 0, shocks: this.fx.shocks });
   }
 
   // Ground height including ramps, for any point.
@@ -570,11 +596,21 @@ export class GameSession {
       body.rotation.set(0, slipYaw, 0);
       body.position.y = c.heave || 0;
     }
-    for (const w of m.userData.wheels) if (w.parent) w.children[0].rotation.x += (s.v || 0) * dt / 0.45;
+    // wheels spin, the front pair steers, and they stay planted while the body bobs
+    const yawRate = dt > 0 ? lerpAngle(0, s.h - (c.prevH ?? s.h), 1) / dt : 0; c.prevH = s.h;
+    const steer = Math.max(-0.5, Math.min(0.5, yawRate * 0.32 - (s.slip || 0) * 0.04));
+    c.steer = (c.steer || 0) + (steer - (c.steer || 0)) * Math.min(1, dt * 10);
+    for (const w of m.userData.wheels) {
+      const u = w.userData;
+      w.children[0].rotation.x += (s.v || 0) * dt / u.r;
+      if (u.end === 'front') w.rotation.y = c.steer;
+      w.position.y = u.y0 - (s.f & F.WRECK ? 0 : Math.max(-0.12, Math.min(0.12, c.heave || 0))) - (s.f & F.AIR && !(s.f & F.WRECK) ? 0.09 : 0);
+    }
+    for (const b of m.userData.brakes) b.visible = !!(s.f & F.BRAKE) && !(s.f & F.WRECK);
     const boosting = !!(s.f & F.BOOST);
     for (const f of m.userData.flames) {
       f.visible = boosting;
-      if (boosting) { const k = 0.8 + Math.random() * 0.5; f.scale.set(1, k, 1); }
+      if (boosting) { const k = 0.85 + Math.random() * 0.35; f.scale.y = f.scale.x * k; }
     }
     // effects
     const speed = Math.abs(s.v || 0);
@@ -597,12 +633,19 @@ export class GameSession {
     } else c.lastSkid = null;
     if (!(s.f & F.WRECK) && !(s.f & F.AIR) && (speed > 25 || (s.f & F.DRIFT)) && Math.random() < (s.f & F.DRIFT ? 0.7 : 0.2)) {
       const back = -2;
-      this.fx.dust(s.x + Math.sin(s.h) * back, s.y, s.z + Math.cos(s.h) * back, c.vx, c.vz, s.f & F.DRIFT ? 1.4 : 0.8);
+      const sd = (Math.random() < 0.5 ? -1 : 1) * 0.85;
+      this.fx.dust(s.x + Math.sin(s.h) * back - Math.cos(s.h) * sd, s.y, s.z + Math.cos(s.h) * back + Math.sin(s.h) * sd, c.vx, c.vz, s.f & F.DRIFT ? 1.3 : 0.85);
+      if (skidding) this.fx.tyreSmoke(s.x + Math.sin(s.h) * back - Math.cos(s.h) * sd, s.y, s.z + Math.cos(s.h) * back + Math.sin(s.h) * sd, c.vx, c.vz);
     }
-    if (boosting && Math.random() < 0.8) this.fx.boostTrail(s.x - Math.sin(s.h) * 2.6, s.y + 0.5, s.z - Math.cos(s.h) * 2.6);
+    if (boosting) for (let i = 0; i < 2; i++) this.fx.boostTrail(s.x - Math.sin(s.h) * 2.6, s.y + 0.5, s.z - Math.cos(s.h) * 2.6, m.userData.flame, c.vx, c.vz);
+    // still grinding along the rail
+    if (c.grind > 0) { c.grind -= dt; if (Math.random() < 0.6) this.fx.sparks(s.x + (Math.random() - 0.5) * 2, s.y + 0.3, s.z + (Math.random() - 0.5) * 2, 4, c.vx, c.vz, 0.4); }
+    // a wreck sliding on its roof throws sparks and burns
+    if ((s.f & F.WRECK) && speed > 6 && s.y < this.groundAt(s.x, s.z, c.locF || {}) + 0.4) this.fx.sparks(s.x, s.y, s.z, 3, c.vx, c.vz, 0.4);
+    if (s.f & F.WRECK) this.fx.flame(s.x, s.y + 0.3, s.z, c.vx, c.vz, 1.1);
     if (c.smoke > 0 || s.dmg > 0.6 || (s.f & F.WRECK)) {
       c.smoke -= dt;
-      if (Math.random() < 0.4) this.fx.smoke(s.x, s.y, s.z, 0.2);
+      if (Math.random() < 0.5) this.fx.smoke(s.x + Math.sin(s.h) * 1.3, s.y + 0.4, s.z + Math.cos(s.h) * 1.3, 0.16, c.vx, c.vz);
     }
     c.state = s;
   }
@@ -635,8 +678,9 @@ export class GameSession {
       const body = m.userData.body;
       body.rotation.z = tb[7] || 0;
       if (tb[6]) {
-        if (!tm.loose) { tm.loose = true; tm.smoke = 4; body.traverse(o => { if (o.isMesh && o.material.color) { o.material = o.material.clone(); o.material.color.multiplyScalar(0.55); } }); }
-        if (tm.smoke > 0) { tm.smoke -= dt; if (Math.random() < 0.3) this.fx.smoke(m.position.x, m.position.y + 1, m.position.z, 0.15); }
+        if (!tm.loose) { tm.loose = true; tm.smoke = 4; body.traverse(o => { if (o.isMesh) o.material = charMaterial(o.material); });
+          this.fx.sparks(m.position.x, m.position.y + 0.6, m.position.z, 20, 0, 0, 1.1); this.fx.shrapnel(m.position.x, m.position.y + 0.5, m.position.z, 10, 0, 0, null, 12); }
+        if (tm.smoke > 0) { tm.smoke -= dt; if (Math.random() < 0.3) this.fx.smoke(m.position.x, m.position.y + 1, m.position.z, 0.14); if (tm.type === 2) this.fx.flame(m.position.x, m.position.y + 1, m.position.z, 0, 0, 2); }
       }
       m.visible = true;
     }
@@ -677,7 +721,7 @@ export class GameSession {
     this.camPos.lerp(want, k);
     this.camLook.lerp(look, this.camMode === 1 && !wreck ? 1 : 1 - Math.exp(-dt * 12));
     // keep the camera above the road
-    const gy = this.groundAt(this.camPos.x, this.camPos.z) + 0.8;
+    const gy = this.groundAt(this.camPos.x, this.camPos.z, this.camLoc ||= {}) + 0.8;
     if (this.camPos.y < gy) this.camPos.y = gy;
     cam.position.copy(this.camPos);
     if (this.shake > 0) {
@@ -700,6 +744,10 @@ export class GameSession {
   updateEnv(dt) {
     const fog = this.scene.fog;
     const base = this.mode === 'salvage' ? 0.002 : 0.0014;
+    flameTime.value = (performance.now() / 1000) % 100;
+    haze.z = (performance.now() / 1000) % 3600;
+    // haze pools at the level of the road around the camera
+    { const g = this.groundAt(this.camera.position.x, this.camera.position.z, this.hazeLoc ||= {}); haze.x = this.hazeInit ? haze.x + (g - haze.x) * Math.min(1, dt * 1.5) : g; this.hazeInit = true; }
     fog.density += ((base + this.storm * 0.016) - fog.density) * Math.min(1, dt);
     this.world.sky.material.uniforms.storm.value = this.storm;
     this.world.sky.position.copy(this.camera.position);
@@ -780,11 +828,12 @@ export class GameSession {
       if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); } }
     });
     this.app.hud.root.hidden = true;
+    haze.y = 0;
   }
 }
 
 // A soft studio-style reflection map so paint and metal pick up highlights.
-function envMap(app) {
+export function envMap(app) {
   if (!app.env) {
     const pm = new THREE.PMREMGenerator(app.renderer);
     app.env = pm.fromScene(new RoomEnvironment(), 0.04).texture;

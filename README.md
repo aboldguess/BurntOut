@@ -85,9 +85,11 @@ server/lobby.js      lobbies, join links, 60 Hz game loop, 20 Hz snapshots
 server/raceworld.js  authoritative sim for Run, Warpath, Last Rig Rolling, Dust Lap, Showdown; bots; traffic
 server/salvage.js    Salvage junction sim
 shared/              code used by both sides: car physics, track generator, roster, modes
-client/              the browser game (Three.js): models, world, effects, synth audio, radio, HUD, menus
+client/              the browser game (Three.js): models, world, ground haze, effects, synth audio, radio, HUD, menus
 test/sim.test.js     headless run of every mode with bots (npm test)
 ```
+
+Graphics quality scales the lot: **High** has sun shafts, radial blur, drifting ground haze and the full spark and debris counts, **Medium** trims them, and **Low** drops post-processing, shadows and most particles. If you haven't picked one and the frame rate sags, the game steps down by itself.
 
 The server simulates everything. Each browser predicts its own car with the same physics code and smoothly corrects to the server, so steering feels immediate even with a bit of lag. Every car, track and sound is generated in code, so there are no asset files.
 

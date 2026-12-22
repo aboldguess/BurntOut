@@ -1,8 +1,10 @@
 // Builds the wasteland: sky, ground, the road ribbon, canyon walls, ramps,
 // scenery, and the Salvage junction yards.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildTrack, RAMP_HEIGHT, STEP, rng } from '/shared/track.js';
 import { GAME_NAME } from '/shared/modes.js';
+import { sandSnakes, sandDetail, rockDetail } from './haze.js';
 
 export function makeRenderer(canvas) {
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -93,23 +95,6 @@ function roadTexture() {
   return t;
 }
 
-function noiseTexture(base, spread, size = 256) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  g.fillStyle = base; g.fillRect(0, 0, size, size);
-  for (let i = 0; i < size * size / 6; i++) {
-    const a = Math.random() * spread;
-    g.fillStyle = Math.random() < 0.5 ? `rgba(255,240,220,${a})` : `rgba(60,40,20,${a})`;
-    const s = 1 + Math.random() * 3;
-    g.fillRect(Math.random() * size, Math.random() * size, s, s);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 function bannerTexture(text, sub, bg = '#2a1a10', fg = '#f2c14e') {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 256;
@@ -186,7 +171,7 @@ export function buildRaceWorld(scene, trackId) {
   const track = buildTrack(trackId);
   const rand = rng(track.def.seed * 13 + 1);
   scene.background = new THREE.Color(0xd9a070);
-  scene.fog = new THREE.FogExp2(0xe8b48a, 0.0014);
+  scene.fog = new THREE.FogExp2(0xd99a68, 0.0014);
   const sky = skyDome();
   scene.add(sky);
   const L = lights(scene);
@@ -211,15 +196,17 @@ export function buildRaceWorld(scene, trackId) {
   };
   const dunes = (x, z) => Math.sin(x * 0.011) * Math.cos(z * 0.013) * 5 + Math.sin(x * 0.031 + z * 0.023) * 2 + Math.sin(z * 0.05 - x * 0.02) * 0.8;
   const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const heightAt = (x, z) => {
+  // coarse: for the 10 m terrain grid, which has to stay flat a full cell past
+  // the road edge or it would poke up through the tarmac
+  const heightAt = (x, z, coarse = false) => {
     const [d, p] = nearest(x, z);
     const road = p.y - 0.4;
     if (canyon) {
       const cliff = p.y + 16 + dunes(x, z) * 2.2 + Math.abs(Math.sin(x * 0.07) * Math.cos(z * 0.05)) * 8;
-      return road + (cliff - road) * smooth(hw + 2, hw + 14, d);
+      return road + (cliff - road) * smooth(hw + (coarse ? 15 : 1.2), hw + (coarse ? 27 : 13), d);
     }
     const far = baseY + dunes(x, z);
-    return road + (far - road) * smooth(hw + 6, hw + 70, d);
+    return road + (far - road) * smooth(hw + 14, hw + 75, d);
   };
   const TS = 2400, SEG = 240;
   const tg = new THREE.PlaneGeometry(TS, TS, SEG, SEG);
@@ -229,18 +216,41 @@ export function buildRaceWorld(scene, trackId) {
   const sand = new THREE.Color(0xe0b080), rock = new THREE.Color(0xa86a42), dark = new THREE.Color(0xc89868);
   for (let i = 0; i < tp.count; i++) {
     const x = tp.getX(i), z = tp.getZ(i);
-    const h = heightAt(x, z);
+    const h = heightAt(x, z, true);
     tp.setY(i, h);
     const c = canyon ? rock.clone().lerp(sand, Math.max(0, Math.min(1, (h - baseY) / -20 + 0.3))) : sand.clone().lerp(dark, (Math.sin(x * 0.05) * Math.cos(z * 0.04) + 1) * 0.3);
     tcol[i * 3] = c.r; tcol[i * 3 + 1] = c.g; tcol[i * 3 + 2] = c.b;
   }
   tg.setAttribute('color', new THREE.BufferAttribute(tcol, 3));
   tg.computeVertexNormals();
-  const groundTex = noiseTexture('#ffffff', 0.25);
-  groundTex.repeat.set(160, 160);
-  const ground = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, vertexColors: true, flatShading: canyon }));
+  const ground = new THREE.Mesh(tg, (canyon ? rockDetail : sandDetail)(new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, flatShading: canyon })));
   ground.receiveShadow = true;
   scene.add(ground);
+  // canyon walls: a finer skirt of rock on each side that climbs from the
+  // guardrail up to where the terrain grid takes over
+  if (canyon) {
+    const offs = [0.7, 1.6, 2.6, 4, 5.6, 7.4, 9.6, 12.5, 17, 24, 30], wp = [], wi = [], wc = [], M = offs.length;
+    const jag = (a, b) => { const n = Math.sin(a * 12.99 + b * 78.2) * 43758.5; return n - Math.floor(n); };
+    for (let side = -1; side <= 1; side += 2) {
+      const base = wp.length / 3;
+      for (let i = 0; i <= N; i++) for (let k = 0; k < M; k++) {
+        const p = pts[i % N], j = jag(i % N, k * side);
+        const o = hw + offs[k] + (k && k < M - 1 ? (j - 0.5) * 1.3 : 0);
+        const x = p.x + p.rx * o * side, z = p.z + p.rz * o * side;
+        const y = k === 0 ? p.y - 0.5 : k === M - 1 ? heightAt(x, z, true) - 1.5 : heightAt(x, z) + (j - 0.4) * 1.4;
+        wp.push(x, y, z);
+        const c = rock.clone().lerp(sand, k < 2 ? 0.6 : j * 0.25); wc.push(c.r, c.g, c.b);
+        if (i < N && k < M - 1) { const a = base + i * M + k, b = a + M; side > 0 ? wi.push(a, b, a + 1, b, b + 1, a + 1) : wi.push(a, a + 1, b, b, a + 1, b + 1); }
+      }
+    }
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
+    wg.setAttribute('color', new THREE.Float32BufferAttribute(wc, 3));
+    wg.setIndex(wi); wg.computeVertexNormals();
+    const wall = new THREE.Mesh(wg, rockDetail(new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, flatShading: true, side: THREE.DoubleSide })));
+    wall.receiveShadow = true; wall.castShadow = true;
+    scene.add(wall);
+  }
   // beyond the height field: a flat apron out to the horizon
   const apron = new THREE.Mesh(new THREE.RingGeometry(TS * 0.69, 6000, 48, 1), new THREE.MeshStandardMaterial({ color: 0xd8a878, roughness: 1 }));
   apron.rotation.x = -Math.PI / 2;
@@ -264,7 +274,7 @@ export function buildRaceWorld(scene, trackId) {
   rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   rg.setIndex(idx);
   rg.computeVertexNormals();
-  const road = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }));
+  const road = new THREE.Mesh(rg, sandSnakes(new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 })));
   road.receiveShadow = true;
   scene.add(road);
 
@@ -341,8 +351,9 @@ export function buildRaceWorld(scene, trackId) {
   }
 
   // scenery
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xa0603a, roughness: 1, flatShading: true });
-  const far = (min, max) => (rnd) => {
+  const rockMat = rockDetail(new THREE.MeshStandardMaterial({ color: 0xa0603a, roughness: 1, flatShading: true }));
+  const far = (lo, max) => (rnd) => {
+    const min = canyon ? Math.max(lo, hw + 36) : lo; // clear of the canyon walls
     for (let k = 0; k < 6; k++) {
       const a = rnd() * Math.PI * 2, r = 200 + rnd() * 1800;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -352,33 +363,42 @@ export function buildRaceWorld(scene, trackId) {
     return null;
   };
   // mesas
-  const mesaGeo = new THREE.CylinderGeometry(1, 1.25, 1, 7, 1);
-  scatter(scene, mesaGeo, rockMat, 60, (rnd) => {
+  const mesaGeo = mesaGeometry();
+  scatter(scene, mesaGeo, rockMat, 70, (rnd) => {
     const p = far(120, 2200)(rnd); if (!p) return null;
     const w = 30 + rnd() * 90, h = 25 + rnd() * 90;
+    if (p.d < w * 1.9 + hw + 12) return null; // never swallow the road
     return { x: p.x, y: heightAt(p.x, p.z) + h / 2 - 2, z: p.z, sx: w, sy: h, sz: w * (0.6 + rnd() * 0.8), ry: rnd() * 6 };
   }, rand);
+  // stand things on the terrain mesh as drawn, not on the exact height formula
+  const gridAt = (x, z) => {
+    const u = (x + TS / 2) / TS * SEG, v = (z + TS / 2) / TS * SEG, i = Math.floor(u), j = Math.floor(v);
+    if (i < 0 || j < 0 || i >= SEG || j >= SEG) return baseY - 1;
+    const f = u - i, g = v - j, H = (a, b) => tp.getY(b * (SEG + 1) + a);
+    return (H(i, j) * (1 - f) + H(i + 1, j) * f) * (1 - g) + (H(i, j + 1) * (1 - f) + H(i + 1, j + 1) * f) * g;
+  };
+  const standAt = (p) => gridAt(p.x, p.z);
   // boulders
-  const boulderGeo = new THREE.DodecahedronGeometry(1, 0);
+  const boulderGeo = boulderGeometry();
   scatter(scene, boulderGeo, rockMat, 300, (rnd) => {
     const p = far(hw + 8, 300)(rnd); if (!p) return null;
     const s = 1 + rnd() * 5;
-    return { x: p.x, y: heightAt(p.x, p.z) + s * 0.3, z: p.z, sx: s, sy: s * (0.6 + rnd() * 0.6), sz: s, ry: rnd() * 6, rx: rnd() };
+    return { x: p.x, y: standAt(p) + s * 0.3, z: p.z, sx: s, sy: s * (0.6 + rnd() * 0.6), sz: s, ry: rnd() * 6, rx: rnd() };
   }, rand);
-  // dead cactus-like spines
-  const spineGeo = new THREE.CylinderGeometry(0.35, 0.5, 1, 6);
-  const spineMat = new THREE.MeshStandardMaterial({ color: 0x6b6a3a, roughness: 1, flatShading: true });
+  // cactus
+  const spineGeo = cactusGeometry();
+  const spineMat = new THREE.MeshStandardMaterial({ color: 0x5f6b3c, roughness: 1 });
   scatter(scene, spineGeo, spineMat, 260, (rnd) => {
     const p = far(hw + 6, 400)(rnd); if (!p) return null;
     const h = 2 + rnd() * 5;
-    return { x: p.x, y: heightAt(p.x, p.z) + h / 2 - 0.2, z: p.z, sx: 1, sy: h, sz: 1, rz: (rnd() - 0.5) * 0.3 };
+    return { x: p.x, y: standAt(p) + h / 2 - 0.2, z: p.z, sx: h * 0.32, sy: h, sz: h * 0.32, ry: rnd() * 6, rz: (rnd() - 0.5) * 0.12 };
   }, rand);
   // rusted car husks (generic boxes, half-buried)
   const huskGeo = new THREE.BoxGeometry(2, 1.2, 4.5);
   const huskMat = new THREE.MeshStandardMaterial({ color: 0x6a3a1e, roughness: 1, metalness: 0.3 });
   scatter(scene, huskGeo, huskMat, 120, (rnd) => {
     const p = far(hw + 6, 220)(rnd); if (!p) return null;
-    return { x: p.x, y: heightAt(p.x, p.z) + 0.2, z: p.z, sx: 1, sy: 1, sz: 1, ry: rnd() * 6, rz: (rnd() - 0.5) * 0.8, rx: (rnd() - 0.5) * 0.4 };
+    return { x: p.x, y: standAt(p) + 0.2, z: p.z, sx: 1, sy: 1, sz: 1, ry: rnd() * 6, rz: (rnd() - 0.5) * 0.8, rx: (rnd() - 0.5) * 0.4 };
   }, rand);
   // pylons of a dead power line
   const pyl = new THREE.MeshStandardMaterial({ color: 0x3a3530, metalness: 0.6, roughness: 0.6 });
@@ -417,6 +437,35 @@ export function buildRaceWorld(scene, trackId) {
   return { track, sky, lights: L, groundY, heightAt, kind: 'race' };
 }
 
+// Weathered butte: a drum of rock, notched, terraced and slumped at the foot.
+function mesaGeometry() {
+  const g = new THREE.CylinderGeometry(1, 1.02, 1, 30, 9), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z);
+    if (r < 0.01) continue;
+    const a = Math.atan2(z, x), t = 0.5 - y;
+    let k = 1 + 0.10 * Math.sin(a * 3 + 1) + 0.07 * Math.sin(a * 7 + 2) + 0.05 * Math.sin(a * 13 + y * 5) - 0.09 * Math.max(0, Math.sin(a * 5 + 0.5)) ** 6;
+    k *= 0.86 + 0.10 * (Math.floor(t * 4) / 4) + Math.max(0, t - 0.62) ** 1.5 * 1.9;
+    p.setXYZ(i, x * k, y + (t < 0.01 ? 0.03 * Math.sin(a * 4) : 0), z * k);
+  }
+  return g;
+}
+function cactusGeometry() {
+  const parts = [], tube = (r, h, x, y) => { parts.push(new THREE.CylinderGeometry(r, r * 1.08, h, 8).translate(x, y, 0), new THREE.SphereGeometry(r, 8, 5, 0, 7, 0, 1.6).scale(1, 0.35, 1).translate(x, y + h / 2, 0)); };
+  tube(0.28, 1, 0, 0);
+  for (const [s, y, h] of [[1, 0.06, 0.34], [-1, -0.08, 0.42]]) { parts.push(new THREE.CylinderGeometry(0.17, 0.17, 0.62, 7).rotateZ(Math.PI / 2).scale(1, 0.34, 1).translate(s * 0.45, y, 0)); tube(0.17, h, s * 0.78, y + h / 2 - 0.04); }
+  return mergeGeometries(parts);
+}
+function boulderGeometry() {
+  const g = new THREE.IcosahedronGeometry(1, 2), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = 0.84 + 0.17 * Math.sin(x * 3.1 + 1) * Math.cos(z * 2.7) + 0.10 * Math.sin(y * 6.3 + x * 4) + 0.05 * Math.sin(z * 11 + y * 7);
+    p.setXYZ(i, x * k, y * k * 0.85, z * k);
+  }
+  return g;
+}
+
 function railTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 32;
@@ -448,22 +497,21 @@ function rampTexture() {
 // ------------------------------------------------------------- Salvage yard
 export function buildYardWorld(scene, yard) {
   scene.background = new THREE.Color(0xd9a070);
-  scene.fog = new THREE.FogExp2(0xe8b48a, 0.002);
+  scene.fog = new THREE.FogExp2(0xd99a68, 0.002);
   const sky = skyDome();
   scene.add(sky);
   const L = lights(scene);
   const rand = rng(yard.seed * 7 + 3);
-  const groundTex = noiseTexture('#c4935e', 0.25);
-  groundTex.repeat.set(40, 40);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, color: 0xe0b080 }));
+  // subdivided: two giant triangles lose enough depth precision to hide the road
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000, 60, 60), sandDetail(new THREE.MeshStandardMaterial({ roughness: 1, color: 0xd8a878 })));
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.02;
+  ground.position.y = -0.06;
   ground.receiveShadow = true;
   scene.add(ground);
   const rt = roadTexture();
   const mkRoad = (len, x, z, rotY) => {
     const t = rt.clone(); t.needsUpdate = true; t.repeat.set(1, len / 40);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(25, len), new THREE.MeshStandardMaterial({ map: t, roughness: 0.92 }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(25, len), sandSnakes(new THREE.MeshStandardMaterial({ map: t, roughness: 0.92 })));
     m.rotation.x = -Math.PI / 2; m.rotation.z = rotY;
     m.position.set(x, 0.01, z);
     m.receiveShadow = true;
@@ -529,8 +577,8 @@ export function buildYardWorld(scene, yard) {
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 });
   for (let x = -260; x <= 260; x += 20) for (const z of [-470, 280]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3, 0.3), fenceMat); p.position.set(x, 1.5, z); scene.add(p); }
   for (let z = -470; z <= 280; z += 20) for (const x of [-260, 260]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3, 0.3), fenceMat); p.position.set(x, 1.5, z); scene.add(p); }
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xa0603a, roughness: 1, flatShading: true });
-  scatter(scene, new THREE.CylinderGeometry(1, 1.25, 1, 7, 1), rockMat, 30, (rnd) => {
+  const rockMat = rockDetail(new THREE.MeshStandardMaterial({ color: 0xa0603a, roughness: 1, flatShading: true }));
+  scatter(scene, mesaGeometry(), rockMat, 30, (rnd) => {
     const a = rnd() * Math.PI * 2, r = 500 + rnd() * 900;
     const w = 40 + rnd() * 80, h = 30 + rnd() * 80;
     return { x: Math.cos(a) * r, y: h / 2 - 2, z: Math.sin(a) * r, sx: w, sy: h, sz: w, ry: rnd() * 6 };
