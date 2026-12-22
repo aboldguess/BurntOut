@@ -38,19 +38,21 @@ export const CARS = [
 
 export const CAR_BY_ID = Object.fromEntries(CARS.map(c => [c.id, c]));
 
-// Physics parameters derived from the two published stats.
-export function carParams(id) {
+// Physics parameters derived from the two published stats, plus garage
+// upgrades: up = { engine, tyres, plating, injector }, each 0..3.
+export function carParams(id, up = {}) {
   const c = CAR_BY_ID[id] || CARS[0];
   const w = c.weight, s = c.speed;
   const rig = c.cls === 'rig';
+  const eng = up.engine || 0, tyr = up.tyres || 0, pla = up.plating || 0, inj = up.injector || 0;
   return {
     id: c.id,
-    maxSpeed: 46 + s * 3.2,          // m/s on throttle
-    boostSpeed: 17 + s * 0.6,        // extra top speed on Juice
-    accel: 26 - w * 1.2,             // m/s^2 near standstill
-    turn: 2.3 - w * 0.07,            // rad/s steering at speed
-    grip: 9 - w * 0.25,              // lateral slip decay
-    mass: 1 + w * 0.32,
+    maxSpeed: 46 + s * 3.2 + eng * 1.2,          // m/s on throttle
+    boostSpeed: 17 + s * 0.6 + inj * 1.5,        // extra top speed on Juice
+    accel: 26 - w * 1.2 + eng * 0.7,             // m/s^2 near standstill
+    turn: 2.3 - w * 0.07 + tyr * 0.06,            // rad/s steering at speed
+    grip: 9 - w * 0.25 + tyr * 0.35,              // lateral slip decay
+    mass: (1 + w * 0.32) * (1 + pla * 0.07),
     halfLen: rig ? 4.2 : (w >= 8 ? 2.7 : 2.3),
     radius: rig ? 1.5 : (w >= 8 ? 1.25 : 1.05),
     blast: c.blast || (0.8 + w * 0.05),

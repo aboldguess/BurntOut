@@ -12,6 +12,9 @@ import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeom
 // right half is the side view (doors, race number, grime along the sills).
 const TEX_W = 1024, TEX_H = 512;
 const paintCache = new Map();
+// Paint jobs add up over a long session. Drop the oldest; a texture still on a
+// car simply uploads again next time it's drawn.
+function trimCache(cache, max, free) { while (cache.size >= max) { const k = cache.keys().next().value; free(cache.get(k)); cache.delete(k); } }
 const hex = (c) => '#' + new THREE.Color(c).getHexString();
 
 function drawPattern(g, pattern, x0, w, h, trim, rnd, side) {
@@ -119,6 +122,7 @@ function paintTexture({ paint, trim, pattern, num, seed }) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
+  trimCache(paintCache, 40, (old) => old.dispose());
   paintCache.set(key, t);
   return t;
 }
@@ -333,7 +337,7 @@ export function buildCar(carId, opts = {}) {
   const S = SHAPES[def.shape] || SHAPES.muscle;
   const look = { paint: opts.paint ?? def.paint, trim: opts.trim ?? def.trim, pattern: opts.pattern ?? S.pattern, num: S.num, finish: opts.finish || 'worn', flame: opts.flame ?? 0x9dff2a };
   const key = def.id + JSON.stringify(look);
-  if (!templates.has(key)) templates.set(key, assemble(def, S, look));
+  if (!templates.has(key)) { trimCache(templates, 48, () => {}); templates.set(key, assemble(def, S, look)); }
   const T = templates.get(key);
   const root = T.root.clone(true);
   const body = root.children[0];

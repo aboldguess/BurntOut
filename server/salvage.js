@@ -16,7 +16,7 @@ class Yard {
     this.rand = rng(seed);
     const carId = CAR_BY_ID[human.car] ? human.car : 'behemoth';
     this.carId = carId;
-    this.P = carParams(carId);
+    this.P = carParams(carId, human.up);
     this.isRig = CAR_BY_ID[carId].cls === 'rig';
     this.st = newCarState(-4, -400, 0);
     this.st.juice = 1;

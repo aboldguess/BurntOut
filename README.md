@@ -28,6 +28,7 @@ node server/server.js [options]      (or ./start.sh [options], start.cmd [option
   --internet        all interfaces, ready for port-forwarded online play (the default)
   --host <addr>     bind to one specific address
   --port-tries <n>  how many ports upward to try if the port is busy (default 50)
+  --unlock-all      every car, track and paint is free for everyone
 ```
 
 If the port is in use the server moves up to the next free one and tells you which.
@@ -62,6 +63,17 @@ Gamepads work (triggers for gas and brake, stick to steer, A for Juice, B for Bl
 - Bodywork dents where you get hit and panels break off, but damage is cosmetic, except in Warpath where it adds up.
 - Some tracks have dust storms that cut visibility and push cars around.
 
+### XP and the Garage
+
+Scraps (100 XP, more for a Payback or a Deadstick), near misses, big air, laps, rivals beaten, wins, track records and Salvage damage bills all pay **XP**. Everything you ever earn counts towards your rank. Spend it in the **Garage** on:
+
+- **Cars.** Jackrabbit, Bonesaw, Mule and the Behemoth rig are free from the start.
+- **Paint shop.** Body and trim colours, patterns, finishes and Juice flame colours. You can try anything on before buying.
+- **Upgrades.** Engine, tyres, plating and injector, three levels each, per car. The host can turn upgrades off for a level race.
+- **Tracks and junctions.** Only the host needs one unlocked, so friends can join anywhere.
+
+There are no accounts. Your garage belongs to your browser; use **Garage key** to open it on another device.
+
 ### Modes
 
 | Mode | What happens |
@@ -84,13 +96,16 @@ server/server.js     HTTP + WebSocket server, CLI options, port fallback
 server/lobby.js      lobbies, join links, 60 Hz game loop, 20 Hz snapshots
 server/raceworld.js  authoritative sim for Run, Warpath, Last Rig Rolling, Dust Lap, Showdown; bots; traffic
 server/salvage.js    Salvage junction sim
+server/profiles.js   XP and unlocks, saved to data/profiles.json
+server/xp.js         adds up what each match pays
+shared/progress.js   XP rates, ranks, prices and paint
 shared/              code used by both sides: car physics, track generator, roster, modes
 client/              the browser game (Three.js): models, world, ground haze, effects, synth audio, radio, HUD, menus
-test/sim.test.js     headless run of every mode with bots (npm test)
+test/                headless run of every mode with bots, plus XP and unlock checks (npm test)
 ```
 
 Graphics quality scales the lot: **High** has sun shafts, radial blur, drifting ground haze and the full spark and debris counts, **Medium** trims them, and **Low** drops post-processing, shadows and most particles. If you haven't picked one and the frame rate sags, the game steps down by itself.
 
 The server simulates everything. Each browser predicts its own car with the same physics code and smoothly corrects to the server, so steering feels immediate even with a bit of lag. Every car, track and sound is generated in code, so there are no asset files.
 
-The server needs only Node and two npm packages (`three` and `ws`). It runs on Linux (including Raspberry Pi), macOS and Windows. Dust Lap records are saved to `data/laps.json`.
+The server needs only Node and two npm packages (`three` and `ws`). It runs on Linux (including Raspberry Pi), macOS and Windows. Dust Lap records are saved to `data/laps.json` and players' garages to `data/profiles.json`. Git ignores both, so updating keeps them. Back up the `data` folder if you care about them.

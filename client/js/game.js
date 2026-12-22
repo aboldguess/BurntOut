@@ -6,6 +6,7 @@ import { stepCar, newCarState, KEY } from '/shared/physics.js';
 import { carParams, CAR_BY_ID, TRAFFIC_TYPES } from '/shared/cars.js';
 import { MODES, F, YARD_BY_ID } from '/shared/modes.js';
 import { buildRaceWorld, buildYardWorld } from './world.js';
+import { XP, airXp, resolveLook } from '/shared/progress.js';
 import { buildCar, buildTraffic, dentCar, breakParts, charMaterial, flameTime } from './models.js';
 import { FX, Skids } from './fx.js';
 import { haze } from './haze.js';
@@ -38,6 +39,7 @@ export class GameSession {
     this.spectate = msg.spectate;
     this.names = new Map(msg.cars.map(c => [c.id, c.name]));
     this.carIds = new Map(msg.cars.map(c => [c.id, c.car]));
+    this.looks = new Map(msg.cars.map(c => [c.id, resolveLook(c.look)]));
     this.laps = msg.laps;
     const scene = this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.3, 4000);
@@ -64,7 +66,7 @@ export class GameSession {
     this.predicting = false;
     this.offset = new THREE.Vector3();
     this.hOffset = 0;
-    this.P = this.you ? carParams(this.carIds.get(this.you)) : null;
+    this.P = this.you ? carParams(this.carIds.get(this.you), msg.cars.find(c => c.id === this.you).up) : null;
     this.camMode = 0;
     this.look = { yaw: 0, pitch: 0, idle: 9 };
     this.shake = 0;
@@ -141,10 +143,11 @@ export class GameSession {
     this.bannerT = setTimeout(() => { b.className = 'banner'; }, 1900);
   }
 
-  popup(text, cls = '') {
+  popup(text, cls = '', xp = 0) {
     const el = document.createElement('div');
     el.className = 'pop ' + cls;
     el.textContent = text;
+    if (xp) el.insertAdjacentHTML('beforeend', ` <small>+${xp} XP</small>`);
     this.app.hud.pops.appendChild(el);
     setTimeout(() => el.remove(), 1300);
   }
@@ -277,6 +280,7 @@ export class GameSession {
         this.feed(`${name(e.by)} <span class="k">${kind.toLowerCase()}</span> ${name(e.id)}${e.pay ? ' <span class="pay">PAYBACK</span>' : ''}`);
         if (this.isMe(e.by)) {
           this.banner('SCRAPPED!', `${escapeHtml(this.names.get(e.id) || '')} - ${kind}${e.pay ? ' - PAYBACK' : ''}`, 'scrap');
+          this.popup(kind, 'juice', XP.scrap + (e.pay ? XP.payback : 0) + (e.k === 'deadstick' ? XP.deadstick : 0));
           a.crash(1); a.ding(660); this.shake = 0.6;
           if (e.pay) r.say('payback', null, true);
           else if (e.k === 'wall') r.say('scrapWall', null, true);
@@ -335,8 +339,8 @@ export class GameSession {
         break;
       case 'stunt':
         if (this.isMe(e.id)) {
-          if (e.k === 'near') { this.popup('NEAR MISS', 'juice'); a.whoosh(); if (Math.random() < 0.15) r.say('near'); }
-          if (e.k === 'air') { this.popup(`AIR ${e.v}s`, 'juice'); a.ding(990); }
+          if (e.k === 'near') { this.popup('NEAR MISS', 'juice', XP.near); a.whoosh(); if (Math.random() < 0.15) r.say('near'); }
+          if (e.k === 'air') { this.popup(`AIR ${e.v}s`, 'juice', airXp(e.v)); a.ding(990); }
         }
         break;
       case 'boom': {
@@ -416,7 +420,7 @@ export class GameSession {
   rebuildCar(id) {
     const c = this.cars.get(id);
     if (!c) return;
-    const m = buildCar(c.carId);
+    const m = buildCar(c.carId, this.looks.get(id));
     m.position.copy(c.model.position);
     c.model.removeFromParent();
     this.scene.add(m);
@@ -428,7 +432,7 @@ export class GameSession {
     let c = this.cars.get(id);
     if (!c) {
       const carId = this.carIds.get(id) || 'bonesaw';
-      const model = buildCar(carId);
+      const model = buildCar(carId, this.looks.get(id));
       this.scene.add(model);
       c = { id, carId, model, vx: 0, vz: 0, spin: 0, smoke: 0 };
       this.cars.set(id, c);

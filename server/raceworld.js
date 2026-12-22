@@ -56,7 +56,7 @@ export class RaceWorld {
 
   addCar(e, k) {
     const carId = CAR_BY_ID[e.car] && CAR_BY_ID[e.car].cls !== 'rig' ? e.car : 'bonesaw';
-    const P = carParams(carId);
+    const P = carParams(carId, e.up);
     const row = Math.floor(k / 2), col = k % 2;
     const s = this.L - 12 - row * 10;
     const hw = this.track.halfWidth;
@@ -65,7 +65,7 @@ export class RaceWorld {
     st.y = p.y;
     st.ti = p.i;
     const c = {
-      id: e.id, name: e.name, human: !!e.human, carId, P, base: { ...P }, st,
+      id: e.id, name: e.name, human: !!e.human, carId, look: e.look, up: e.up, P, base: { ...P }, st,
       lap: 1, prog: s - this.L, maxLapIdx: -1, lastS: s,
       heat: 1, juiceMax: 1, scraps: 0, wrecks: 0, dmg: 0, out: false, finished: false, finishT: 0,
       wreck: null, ghost: 0, lastHitBy: null, lastHitT: -99, nemesis: null,
@@ -119,7 +119,7 @@ export class RaceWorld {
     if (c.inputQ.length > 30) c.inputQ.splice(0, c.inputQ.length - 8);
   }
 
-  emit(e) { this.events.push(e); }
+  emit(e) { this.events.push(e); if (this.onEvent) this.onEvent(e); }
 
   step(dtReal) {
     // solo-player slow motion while your own wreck plays out
@@ -535,7 +535,7 @@ export class RaceWorld {
           c.lastLap = lt;
           if (!c.bestLap || lt < c.bestLap) c.bestLap = lt;
           this.emit({ e: 'lap', id: c.id, n: lapIdx, t: Math.round(lt * 1000) });
-          if (c.human) this.bestLaps.push({ name: c.name, car: c.carId, t: lt });
+          if (c.human) this.bestLaps.push({ id: c.id, name: c.name, car: c.carId, t: lt });
         }
         c.lapStart = this.time;
         c.maxLapIdx = lapIdx;

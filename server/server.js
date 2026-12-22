@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Dust game server: serves the browser client and runs the lobbies.
 //
-//   node server/server.js [--port 8080] [--localhost | --lan | --host <addr>]
+//   node server/server.js [--port 8080] [--localhost | --lan | --host <addr>] [--unlock-all]
 //
 // By default it listens on every interface (0.0.0.0), so with a port forward
 // on your router friends can join over the internet. --lan binds to your LAN
@@ -29,9 +29,10 @@ function parseArgs(argv) {
     else if (a === '--lan') o.bind = 'lan';
     else if (a === '--internet' || a === '--public') o.bind = 'internet';
     else if (a === '--host') { o.bind = 'custom'; o.host = val(); }
+    else if (a === '--unlock-all') o.unlockAll = true;
     else if (a === '--port-tries') o.tries = Number(val());
     else if (a === '--help' || a === '-h') {
-      console.log(`${GAME_NAME} server\n\n  --port, -p <n>   port to try first (default 8080, or $PORT)\n  --localhost      only this computer can connect\n  --lan            only your local network can connect\n  --internet       every interface, for port-forwarded online play (default)\n  --host <addr>    bind to a specific address\n  --port-tries <n> how many ports to try upward if busy (default 50)`);
+      console.log(`${GAME_NAME} server\n\n  --port, -p <n>   port to try first (default 8080, or $PORT)\n  --localhost      only this computer can connect\n  --lan            only your local network can connect\n  --internet       every interface, for port-forwarded online play (default)\n  --host <addr>    bind to a specific address\n  --port-tries <n> how many ports to try upward if busy (default 50)\n  --unlock-all     every car, track and paint is free for everyone`);
       process.exit(0);
     } else { console.error(`Unknown option ${a} (try --help)`); process.exit(2); }
   }
@@ -77,7 +78,8 @@ const MOUNTS = [
 function serveStatic(req, res, hub) {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400).end(); return; }
-  let p = decodeURIComponent(url.pathname);
+  let p;
+  try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400).end(); return; }
   if (p === '/api/status') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(hub.status()));
@@ -121,7 +123,7 @@ function listen(server, port, host, triesLeft) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const hub = new LobbyHub({ dataDir: path.join(ROOT, 'data') });
+  const hub = new LobbyHub({ dataDir: path.join(ROOT, 'data'), unlockAll: !!opts.unlockAll });
   const server = http.createServer((req, res) => serveStatic(req, res, hub));
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
   wss.on('connection', (ws, req) => hub.connect(ws, req));

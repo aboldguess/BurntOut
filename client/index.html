@@ -47,6 +47,7 @@
     <div class="cols">
       <div class="col">
         <label>Your name <input id="name" maxlength="18" placeholder="Drifter" autocomplete="off"></label>
+        <button id="btn-garage" class="strip"></button>
         <h3>Pick your ride</h3>
         <div id="cars" class="cars"></div>
         <p id="car-blurb" class="muted"></p>
@@ -85,16 +86,38 @@
         <label id="row-yard">Junction <select id="set-yard"></select></label>
         <p id="lobby-track-blurb" class="muted small"></p>
         <label id="row-laps">Laps <select id="set-laps"></select></label>
+        <label id="row-ups">Upgrades <select id="set-ups"><option value="1">Allowed</option><option value="0">Off (level race)</option></select></label>
         <label id="row-ai">Rivals <select id="set-ai"></select></label>
         <button id="btn-start" class="primary">Start</button>
         <p id="wait-host" class="muted"></p>
         <button id="btn-leave">Leave lobby</button>
       </div>
       <div class="col">
+        <button id="btn-garage2" class="strip"></button>
         <h3>Your ride</h3>
         <div id="lobby-cars" class="cars"></div>
         <p id="lobby-car-blurb" class="muted"></p>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- garage -->
+<section id="garage" class="screen garage" hidden>
+  <div class="g-head">
+    <h2 id="garage-name"></h2>
+    <p id="garage-blurb" class="muted"></p>
+  </div>
+  <div class="panel g-panel">
+    <div class="g-top"><div id="garage-rank" class="rank"></div><div id="garage-xp" class="xp"></div></div>
+    <div id="garage-tabs" class="tabs"></div>
+    <div id="garage-body"></div>
+    <div id="garage-foot"></div>
+    <div class="row g-end"><button id="btn-garage-close">Done</button><button id="btn-key">Garage key</button></div>
+    <div id="garage-key" hidden>
+      <p class="muted small">Your garage lives in this browser. To open it on another device, copy this key and paste it there. Anyone with the key can use your garage, so keep it to yourself.</p>
+      <div class="row"><input id="key-mine" readonly aria-label="Your garage key"><button id="btn-key-copy">Copy</button></div>
+      <div class="row"><input id="key-new" placeholder="Paste a key from another device" maxlength="40" autocomplete="off" aria-label="Key from another device"><button id="btn-key-use">Use it</button></div>
     </div>
   </div>
 </section>
@@ -149,6 +172,8 @@
       <tr><td>V</td><td>Static Sally reads her lines aloud on/off</td></tr>
       <tr><td>Esc</td><td>Pause menu</td></tr>
     </table>
+    <h3>XP</h3>
+    <p>Scraps, near misses, big air, laps, places and Salvage damage all pay <b>XP</b>. Spend it in the <b>Garage</b> on cars, paint, upgrades and tracks.</p>
     <h3>How to earn Juice</h3>
     <p>Drive like you mean it: oncoming lane, near misses, tucking in behind a rival (drafting), power-slides and big air. <b>Scrap</b> a rival (shove them into a wall, the convoy or just hit them hard enough) to fill the tank and raise your <b>Heat</b>: up to x4, which makes the tank bigger and every stunt pay more. Crash on your own and you lose Heat and some Juice.</p>
     <p class="muted small">Gamepad: right trigger gas, left trigger brake, stick steer, A Juice, B Blowback.</p>
